@@ -1,0 +1,38 @@
+# Fail a pull request whose branch, title and body carry no ClickUp key (DSA-123, BUG-45)
+# unless it has the `no-ticket` label. Copy of dhiazfathra/kanban .github/workflows/key-check.yml;
+# that repo is private, so it cannot be called with `uses:`. PR text reaches the shell only via env.
+name: key
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, labeled, unlabeled, reopened]
+
+permissions: {}
+
+jobs:
+  key:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require a key or the no-ticket label
+        env:
+          PREFIXES: DSA,BUG
+          PR_BRANCH: ${{ github.event.pull_request.head.ref }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+          PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+        run: |
+          set -eu
+          if printf '%s' "$PR_LABELS" | grep -q '"no-ticket"'; then
+            echo "no-ticket label set: skipping key check"
+            exit 0
+          fi
+          alt=$(printf '%s' "$PREFIXES" | tr ',' '|')
+          keys=$(printf '%s\n%s\n%s\n' "$PR_BRANCH" "$PR_TITLE" "$PR_BODY" \
+            | grep -oE "(^|[^A-Za-z0-9_])($alt)-[0-9]+([^A-Za-z0-9_]|$)" \
+            | grep -oE "($alt)-[0-9]+" | awk '!seen[$0]++' || true)
+          if [ -z "$keys" ]; then
+            echo "::error::No ClickUp key ($PREFIXES then -<number>) in the branch, title or body. Add one, or add the no-ticket label."
+            exit 1
+          fi
+          echo "Linked keys:"
+          printf '%s\n' "$keys"
