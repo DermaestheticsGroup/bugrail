@@ -150,8 +150,8 @@ export function planImport(rows: Record<string, string>[], existing: Row[]): Imp
   const byText = new Map(existing.map((t) => [tripleKey(t.module, t.scenario, t.test_case), t]));
   const plan: ImportPlan = { add: [], update: [], same: 0, conflicts: [], warnings: [] };
   const seen = new Set<string>();
-  rows.forEach((r, i) => {
-    const label = `baris ${i + 1} (${r.module} / ${r.scenario})`;
+  rows.forEach((r) => {
+    const label = `${r.code || r.testCase || '-'} (${r.module} / ${r.scenario})`;
     let tc: Row | undefined;
     if (r.key) { tc = byId.get(r.key); if (!tc) { plan.conflicts.push(`${label}: BugRail Key ${r.key} tidak ada di file ini`); return; } }
     tc ??= (r.code ? byCode.get(r.code.toLowerCase()) : undefined) ?? byText.get(tripleKey(r.module, r.scenario, r.testCase));
