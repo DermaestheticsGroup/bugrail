@@ -37,7 +37,7 @@ Slice = which Phase 6 PR delivers it. Status in this file is the AUTHOR's claim;
 | **Read-only screens** | | | | |
 | R1 | Dashboard (`dashboard.js`) | 6c | yes (Chrome); module and tester filters only, SVG charts, PDF export is browser print | |
 | R2 | Summary (`summary.js`) | 6c | yes (Chrome); analysis text and filters, no Excel export yet (6d) | |
-| R3 | Report Go-Live with export (`report.js`) | 6c | yes (Chrome) for verdict, reasons, per-module table, must-fix, reopen, speed; export is browser print, no dedicated PDF layout | |
+| R3 | Report Go-Live with export (`report.js`) | 6c | yes (Chrome) for verdict, reasons, per-module table, must-fix, reopen, speed; expected scope (`scope_items`): in-scope modules with no tests give verdict INCOMPLETE and coverage areas no test mentions are listed (keyword match, unit tests only); export is browser print, no dedicated PDF layout | |
 | R4 | Notifications bell (`notifications.js`, `NotifCalc`) | 6c | yes (Chrome); reminders, assignment, deep link, badge clears; status texts show codes not names | |
 | R5 | Activity log (`activitylog.js`) | 6c | yes (Chrome); admin only by role matrix | |
 | **Admin and tools** | | | | |
