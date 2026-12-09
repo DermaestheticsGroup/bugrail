@@ -43,6 +43,7 @@ export function courtTime(events: TcEvent[], now: string, holidays = HOLIDAYS): 
     const at = eventTime(e);
     let next: 'internal' | 'vendor' | null = court;
     if (e.kind === 'run' && e.status && e.status !== 'Open') next = 'internal';
+    else if (e.kind === 'run' && court === 'internal') next = 'vendor';
     else if (e.kind === 'review') next = e.decision === 'approved' ? null : 'vendor';
     // A second run while QA already holds the case keeps QA's clock running from the first one.
     if (next !== court) { close(at); court = next; since = at; if (court) out.visited[court] = true; }

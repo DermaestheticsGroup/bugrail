@@ -32,6 +32,14 @@ describe('courtTime', () => {
     expect(t.open).toBeNull();
     expect([t.internal, t.vendor]).toEqual([3, 3]);
   });
+  test('a reset to Open hands the case back to the vendor', () => {
+    const t = courtTime([
+      e('1', '2026-12-07T02:00:00Z', { status: 'Passed' }), // Mon
+      e('2', '2026-12-08T02:00:00Z', { status: 'Open' }), // Tue
+    ], '2026-12-11T02:00:00Z', NO_HOLIDAYS); // Fri
+    expect(t.internal).toBe(1);
+    expect(t.open).toEqual({ court: 'vendor', since: '2026-12-08T02:00:00Z', days: 3, overdue: false });
+  });
 });
 
 describe('slaStats', () => {
