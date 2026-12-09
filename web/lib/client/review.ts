@@ -9,13 +9,17 @@ export async function tcEvents(ctx: Pick<Ctx, 'db'>, testcaseId: string): Promis
 }
 
 export async function reviewTestcase(ctx: Ctx, ids: string[], d: { decision: Decision; reason?: string; note?: string }): Promise<number> {
-  let n = 0, last: Row | undefined;
+  const todo: { id: string; tc: Row; view: ReturnType<typeof deriveReview> }[] = [];
   for (const id of ids) {
     const tc = (await ctx.db.get('SELECT id, code, file_id FROM testcases WHERE id = ? AND deleted_at IS NULL', id)) as Row | undefined;
     if (!tc) continue;
     const view = deriveReview(await tcEvents(ctx, id));
     const err = reviewError(d, !!view.lastRun && view.lastRun.status !== 'Open');
     if (err) throw new Error(`${tc.code ?? id}: ${err}`);
+    todo.push({ id, tc, view });
+  }
+  let n = 0, last: Row | undefined;
+  for (const { id, tc, view } of todo) {
     await addTcEvent(ctx, id, 'review', {
       decision: d.decision, reason: d.decision === 'approved' ? null : d.reason, note: (d.note ?? '').trim(),
       // The evidence this decision judged, so a later change of evidence is visible as a resubmission.
