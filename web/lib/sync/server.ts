@@ -139,7 +139,10 @@ async function denyReason(tx: Tx, u: User, perms: RolePermissions | null, tbl: S
       if (existing && existing.file_id !== row.file_id) return 'only admin can move a test case';
       if (!(await fileVisible(tx, u, row.file_id))) return 'file not visible';
       const need = !existing ? 'testcase_create' : row.deleted_at ? 'testcase_delete' : 'testcase_update';
-      return ok(need) ? null : `not allowed: ${need}`;
+      if (!ok(need)) return `not allowed: ${need}`;
+      // A result without evidence is not a result: same rule as the Run form, now also for imports and scripts.
+      if (!row.deleted_at && row.status && row.status !== 'Open' && !String(row.evidence ?? '').trim()) return 'a non-Open status needs evidence';
+      return null;
     }
     case 'bugs': {
       if (typeof row.file_id !== 'string') return 'bad file_id';

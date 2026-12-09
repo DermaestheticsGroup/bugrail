@@ -94,7 +94,7 @@ describe('test cases', () => {
 
   test('editing changes only the given fields and never the status', async () => {
     const r = await saveTestcase(ctx, fid, { module: 'Login', scenario: 'Happy' });
-    await executeTestcase(ctx, String(r.id), { status: 'Passed', actual_result: 'ok', evidence: '' });
+    await executeTestcase(ctx, String(r.id), { status: 'Passed', actual_result: 'ok', evidence: 'https://e' });
     await saveTestcase(ctx, fid, { module: 'Login', scenario: 'Renamed' }, String(r.id));
     const row = await local.get('SELECT * FROM testcases WHERE id = ?', r.id);
     expect(row.scenario).toBe('Renamed');
@@ -109,7 +109,7 @@ describe('test cases', () => {
     const row = await local.get('SELECT * FROM testcases WHERE id = ?', r.id);
     expect([row.status, row.actual_result, row.evidence, row.execution_date]).toEqual(['Failed', 'boom', 'http://x', todayISO()]);
     expect(String(row.status_hlc) > String(before.status_hlc)).toBe(true);
-    await executeTestcase(ctx, String(r.id), { status: 'Failed', actual_result: 'again', evidence: '' });
+    await executeTestcase(ctx, String(r.id), { status: 'Failed', actual_result: 'again', evidence: 'http://y' });
     expect((await local.all("SELECT label FROM activity_log WHERE label LIKE '%(Run)%'")).length).toBe(1);
     await expect(executeTestcase(ctx, 'nope', { status: 'Open', actual_result: '', evidence: '' })).rejects.toThrow('No such test case');
   });
@@ -131,8 +131,13 @@ describe('test cases', () => {
   test('bulk status skips rows already in that status; bulk delete tombstones', async () => {
     const a = await saveTestcase(ctx, fid, { module: 'M', scenario: 'a' });
     const b = await saveTestcase(ctx, fid, { module: 'M', scenario: 'b' });
-    await executeTestcase(ctx, String(b.id), { status: 'Passed', actual_result: '', evidence: '' });
-    expect(await bulkTestcaseStatus(ctx, [String(a.id), String(b.id)], 'Passed')).toBe(1);
+    const c = await saveTestcase(ctx, fid, { module: 'M', scenario: 'c' });
+    await executeTestcase(ctx, String(a.id), { status: 'Open', actual_result: '', evidence: 'https://a' });
+    await executeTestcase(ctx, String(b.id), { status: 'Passed', actual_result: '', evidence: 'https://b' });
+    await expect(executeTestcase(ctx, String(c.id), { status: 'Passed', actual_result: '', evidence: '' })).rejects.toThrow(/evidence/i);
+    // a moves; b is already Passed; c has no evidence so it is skipped.
+    expect(await bulkTestcaseStatus(ctx, [String(a.id), String(b.id), String(c.id)], 'Passed')).toBe(1);
+    await bulkTestcaseDelete(ctx, [String(c.id)]);
     expect(await bulkTestcaseDelete(ctx, [String(a.id), String(b.id), 'ghost'])).toBe(2); // the missing id is skipped, not created
     expect(await bulkTestcaseDelete(ctx, [String(a.id)])).toBe(0); // already deleted
     expect(await local.get("SELECT 1 AS x FROM testcases WHERE id = 'ghost'")).toBeUndefined();
