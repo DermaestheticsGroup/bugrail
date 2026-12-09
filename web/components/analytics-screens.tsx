@@ -11,6 +11,7 @@ import { computeBugResolutionStats } from '@/lib/domain/status';
 import { ReportCalc } from '@/lib/domain/report';
 import { dailyStats, queueStats, sumDays, wibDay } from '@/lib/domain/metrics';
 import { RETURN_REASONS, type TcEvent } from '@/lib/domain/review';
+import { SLA_DAYS, slaStats } from '@/lib/domain/sla';
 import { coverageGaps, key as scopeKey, parseAreas, type ScopeItem } from '@/lib/domain/scope';
 import { newId, upsertRow } from '@/lib/client/repo';
 import { useApp } from './app-provider';
@@ -155,10 +156,12 @@ function ReviewThroughput({ ws, tcIds, from, to }: { ws: string; tcIds: string[]
   const today = wibDay(new Date().toISOString());
   const end = to || today;
   const start = from || new Date(Date.parse(`${end}T00:00:00Z`) - 13 * 864e5).toISOString().slice(0, 10);
-  const { days, q } = useMemo(() => {
+  const { days, q, sla } = useMemo(() => {
     const ids = new Set(tcIds);
     const ev = ((rows ?? []) as unknown as TcEvent[]).filter((e) => ids.has(e.testcase_id));
-    return { days: dailyStats(ev, start, end), q: queueStats(tcIds, ev) };
+    const by = new Map<string, TcEvent[]>();
+    for (const e of ev) by.set(e.testcase_id, [...(by.get(e.testcase_id) ?? []), e]);
+    return { days: dailyStats(ev, start, end), q: queueStats(tcIds, ev), sla: slaStats([...by.values()], new Date().toISOString()) };
   }, [rows, tcIds, start, end]);
   if (!rows) return null;
   const t = sumDays(days);
@@ -168,6 +171,8 @@ function ReviewThroughput({ ws, tcIds, from, to }: { ws: string; tcIds: string[]
       <h3>Validasi QA ({start} s/d {end}, WIB)</h3>
       <p data-testid="review-avg">Rata-rata per hari: {(t.approved / n).toFixed(1)} approved, {(t.returned / n).toFixed(1)} dikembalikan, {(t.submitted / n).toFixed(1)} dikirim vendor</p>
       <p data-testid="review-queue">Bola di vendor: {q.vendor} · di Internal QA: {q.internal} · selesai: {q.done} (dari {q.total})</p>
+      <p data-testid="review-sla">SLA (hari kerja): Internal QA {SLA_DAYS.internal} hari — {sla.internal.overdue} dari {sla.internal.open} terlambat, rata-rata {sla.internal.avgDays} hari ·
+        Vendor {SLA_DAYS.vendor} hari — {sla.vendor.overdue} dari {sla.vendor.open} terlambat, rata-rata {sla.vendor.avgDays} hari</p>
       {Object.keys(q.reasons).length ? <p>Alasan dikembalikan (masih terbuka): {Object.entries(q.reasons).map(([k, v]) => `${RETURN_REASONS.find((r) => r.code === k)?.label ?? k} (${v})`).join(', ')}</p> : null}
       <table data-testid="review-days">
         <thead><tr><th>Tanggal</th><th>Dikirim vendor</th><th>Approved</th><th>Dikembalikan</th><th>Rejected</th></tr></thead>
