@@ -22,8 +22,8 @@ Slice = which Phase 6 PR delivers it. Status in this file is the AUTHOR's claim;
 | T6 | Delete one, bulk delete, bulk status update | 6a | bulk status: yes (Chrome); delete one and bulk delete: unit tests only (only admin holds testcase_delete by default) | |
 | T7 | Display codes arrive from the server (`LOG-0001`) | done in Phase 5 | yes | |
 | T8 | Create bug from a failed test case (prefill) | 6b | yes (Chrome) | |
-| T9 | Import from Excel (`TC_IMPORT`), template | 6d | yes (Chrome); .xlsx and .csv, all-or-nothing; template is plain (no header styling or dropdowns) | |
-| T10 | Export Excel / CSV, print | 6d | partial (Chrome): Excel (one sheet per module) and CSV; no styled sheets; print is the browser print of the page | |
+| T9 | Import from Excel (`TC_IMPORT`), template | 6d | yes (Chrome); .xlsx and .csv, all-or-nothing; rows match by BugRail Key, then Test Case ID, then Module+Scenario+Test Case and update in place (empty cells keep stored values, a key not in the file is a conflict); dry-run preview before saving; template is plain (no header styling or dropdowns) | |
+| T10 | Export Excel / CSV, print | 6d | partial (Chrome): Excel (one sheet per module) and CSV, with BugRail Key and read-only review columns; no styled sheets; print is the browser print of the page | |
 | T11 | Translate active file (`translateActiveFile`) | 6d | UI and writes: yes (Chrome, MyMemory answered by a test stub); the real MyMemory service: not tested; text is sent to that third party, the confirm says so | |
 | T12 | Generate test cases with AI (TestForge), online only | 6d | UI, review, edit, save: yes (Chrome, server answer stubbed). The real route's disabled message: yes. A real Gemini answer: NOT tested (needs `TESTFORGE_ENABLED=1` and a key) | |
 | **Bug Report (`bugreport.js`)** | | | | |
