@@ -1,6 +1,6 @@
 export type SyncedTable =
   | 'files' | 'file_shares' | 'testcases' | 'bugs' | 'bug_events'
-  | 'bug_status_master' | 'custom_field_defs' | 'activity_log';
+  | 'bug_status_master' | 'custom_field_defs' | 'activity_log' | 'tc_events';
 export type TableKind = 'lww' | 'lww+status' | 'insert-only';
 
 export interface TableDef {
@@ -52,6 +52,11 @@ export const TABLES: Record<SyncedTable, TableDef> = {
   activity_log: {
     name: 'activity_log', kind: 'insert-only', statusCols: [],
     columns: ['id', 'ts', 'actor_email', 'actor_role', 'workspace_id', 'action', 'label', 'server_seq'],
+  },
+  // Runs and review decisions per test case. Insert-only, so history is never overwritten (see lib/domain/review.ts).
+  tc_events: {
+    name: 'tc_events', kind: 'insert-only', statusCols: [],
+    columns: ['id', 'testcase_id', 'kind', 'at', 'server_at', 'email', 'status', 'evidence', 'decision', 'reason', 'note', 'server_seq'],
   },
 };
 

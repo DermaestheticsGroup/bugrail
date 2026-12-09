@@ -1,6 +1,6 @@
 // Local writes for files and test cases. Each call is a handful of outbox entries; the server decides what it accepts.
 import type { Row } from '../db-types';
-import { logActivity, newId, softDelete, upsertRow, type Ctx } from './repo';
+import { addTcEvent, logActivity, newId, softDelete, upsertRow, type Ctx } from './repo';
 
 export const todayISO = () => new Date().toISOString().slice(0, 10);
 
@@ -82,6 +82,8 @@ export async function executeTestcase(ctx: Ctx, id: string, r: { status: string;
   const cur = (await ctx.db.get('SELECT code, status, file_id FROM testcases WHERE id = ?', id)) as Row | undefined;
   if (!cur) throw new Error('No such test case');
   await upsertRow(ctx, 'testcases', id, { status: r.status, actual_result: r.actual_result.trim(), evidence: r.evidence.trim(), execution_date: todayISO() });
+  // Every run is kept: the row holds only the latest result, the event keeps the history the metrics count.
+  await addTcEvent(ctx, id, 'run', { status: r.status, evidence: r.evidence.trim() });
   if (cur.status !== r.status) {
     const ws = ((await ctx.db.get('SELECT workspace_id FROM files WHERE id = ?', cur.file_id)) as Row | undefined)?.workspace_id as string | null ?? null;
     await logActivity(ctx, ws, 'testcase_update', `Test Case ${cur.code ?? id} status diubah dari ${cur.status} ke ${r.status} (Run)`);
@@ -102,8 +104,12 @@ export async function duplicateTestcase(ctx: Ctx, id: string): Promise<Row> {
 export async function bulkTestcaseStatus(ctx: Ctx, ids: string[], status: string): Promise<number> {
   let n = 0;
   for (const id of ids) {
-    const cur = (await ctx.db.get('SELECT status FROM testcases WHERE id = ? AND deleted_at IS NULL', id)) as Row | undefined;
-    if (cur && cur.status !== status) { await upsertRow(ctx, 'testcases', id, { status }); n++; }
+    const cur = (await ctx.db.get('SELECT status, evidence FROM testcases WHERE id = ? AND deleted_at IS NULL', id)) as Row | undefined;
+    if (cur && cur.status !== status) {
+      await upsertRow(ctx, 'testcases', id, { status });
+      await addTcEvent(ctx, id, 'run', { status, evidence: cur.evidence ?? '' });
+      n++;
+    }
   }
   return n;
 }

@@ -45,6 +45,10 @@ export const softDelete = (ctx: Ctx, tbl: SyncedTable, id: string) => upsertRow(
 export const addEvent = (ctx: Ctx, bugId: string, kind: 'comment' | 'status' | 'assignment', fields: Row) =>
   upsertRow(ctx, 'bug_events', `ev-${ctx.clock.now()}`, { bug_id: bugId, kind, at: new Date().toISOString(), email: ctx.email, ...fields });
 
+// tc_events are insert-only too: a run (vendor submits a result) or a review (internal decision). The server stamps server_at.
+export const addTcEvent = (ctx: Ctx, testcaseId: string, kind: 'run' | 'review', fields: Row) =>
+  upsertRow(ctx, 'tc_events', `te-${ctx.clock.now()}`, { testcase_id: testcaseId, kind, at: new Date().toISOString(), email: ctx.email, ...fields });
+
 export const createFile = (ctx: Ctx, workspaceId: string | null, name: string) =>
   upsertRow(ctx, 'files', newId('file'), { name, workspace_id: workspaceId, created_by: ctx.email, created_at: new Date().toISOString() });
 

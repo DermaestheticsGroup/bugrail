@@ -20,13 +20,35 @@ export function blobsFromJson(text: string): KvBlobs {
   return rest;
 }
 
+/* The old app kept only the latest run and the latest approval on the test case itself, so history before the
+   migration is one synthetic run (if the case was ever executed) and one review (if it was ever decided). Both are
+   marked with a `migrated:` id so reports can label pre-cutover days as approximate. The original fields also stay in
+   the row's `extra`, so the reverse export is unchanged. */
+export function legacyTcEvents(t: Rec): Row[] {
+  const out: Row[] = [];
+  const id = String(t.id);
+  const ranAt = str(t.lastRunAt) ?? (str(t.executionDate) ? `${t.executionDate}T00:00:00.000Z` : null);
+  const status = t.status === 'Not Run' ? 'Open' : str(t.status);
+  if (ranAt && status && status !== 'Open') {
+    out.push({ id: `migrated:${id}:run`, testcase_id: id, kind: 'run', at: ranAt, server_at: ranAt, email: str(t.executedBy) ?? '', status, evidence: str(t.evidence) ?? '' });
+  }
+  const a = isObj(t.approval) ? t.approval : null;
+  if (a && (a.result === 'approved' || a.result === 'rejected') && str(a.at)) {
+    out.push({
+      id: `migrated:${id}:review`, testcase_id: id, kind: 'review', at: a.at, server_at: a.at, email: str(a.by) ?? '',
+      decision: a.result, reason: a.result === 'rejected' ? 'result_wrong' : null, note: str(a.note) ?? '', evidence: str(t.evidence) ?? '',
+    });
+  }
+  return out;
+}
+
 export const DEFAULT_FILE_ID = 'FILE-DEFAULT';
 export const INTERNAL_WS_ID = 'ws-internal';
 export const MIGRATE_DEVICE = 'migrate';
 export { DEFAULT_STATUS_MASTER } from '../domain/status';
 
 // Order matters: it is the server_seq order.
-export const TABLE_ORDER: SyncedTable[] = ['files', 'file_shares', 'bug_status_master', 'custom_field_defs', 'testcases', 'bugs', 'bug_events', 'activity_log'];
+export const TABLE_ORDER: SyncedTable[] = ['files', 'file_shares', 'bug_status_master', 'custom_field_defs', 'testcases', 'bugs', 'bug_events', 'activity_log', 'tc_events'];
 
 const FILE_KEYS: Record<string, string> = { id: 'id', name: 'name', workspaceId: 'workspace_id', createdBy: 'created_by', createdAt: 'created_at' };
 const TC_KEYS: Record<string, string> = {
@@ -184,6 +206,7 @@ export async function transformKv(blobs: KvBlobs, opts: TransformOpts): Promise<
     const rec = { ...t, status: t.status === 'Not Run' ? 'Open' : t.status };
     const { cols, extra } = mapRecord(rec, TC_KEYS);
     tables.testcases.push(stamp({ ...cols, id: String(t.id), status_hlc: hlc, extra: extraText(extra) }));
+    tables.tc_events.push(...legacyTcEvents(t));
   }
 
   bugs.forEach((b) => {

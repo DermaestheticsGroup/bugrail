@@ -22,6 +22,7 @@ export const PERMISSION_KEYS: { key: string; label: string }[] = [
   { key: 'testcase_read', label: 'Test Case — Lihat' },
   { key: 'testcase_update', label: 'Test Case — Edit' },
   { key: 'testcase_delete', label: 'Test Case — Hapus' },
+  { key: 'testcase_approve', label: 'Test Case — Validasi hasil (Approve / Kembalikan ke vendor / Reject)' },
   { key: 'testcase_fileShare', label: 'Test Case — Share File antar Workspace' },
   { key: 'activitylog', label: 'Activity Log (lihat)' },
   { key: 'bugreport_fileCreate', label: 'Bug Report — Buat File' },
@@ -41,7 +42,7 @@ export const PERMISSION_KEYS: { key: string; label: string }[] = [
    matrix (see can, hardcoded to avoid self-lockout). */
 export const DEFAULT_ROLE_PERMISSIONS: RolePermissions = {
   pm_ba: { dashboard: true, summary: true, report: true, bugreport_read: true, bugreport_updateStatusPriority: true },
-  qa_internal: { testcase_create: true, testcase_read: true, testcase_update: true, testcase_fileShare: true, bugreport_fileCreate: true, bugreport_create: true, bugreport_read: true, bugreport_update: true, bugreport_statusQA: true },
+  qa_internal: { testcase_create: true, testcase_read: true, testcase_update: true, testcase_approve: true, testcase_fileShare: true, bugreport_fileCreate: true, bugreport_create: true, bugreport_read: true, bugreport_update: true, bugreport_statusQA: true },
   qa_vendor: { testcase_create: true, testcase_read: true, testcase_update: true, bugreport_read: true, bugreport_update: true, bugreport_board: true, bugreport_statusQA: true },
   user_umum: { testcase_read: true, bugreport_read: true }
 };

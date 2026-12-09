@@ -143,7 +143,7 @@ describe('workspaces and files', () => {
 describe('server_seq, hlc and secrets', () => {
   test('every row has a server_seq and one migration HLC; sync seq equals the highest', async () => {
     const seqs: number[] = [];
-    for (const t of ['files', 'file_shares', 'testcases', 'bugs', 'bug_events', 'bug_status_master', 'custom_field_defs', 'activity_log']) {
+    for (const t of ['files', 'file_shares', 'testcases', 'bugs', 'bug_events', 'bug_status_master', 'custom_field_defs', 'activity_log', 'tc_events']) {
       const hasHlc = TABLES[t as SyncedTable].columns.includes('hlc');
       for (const r of await db.all(`SELECT server_seq${hasHlc ? ', hlc' : ''} FROM ${t}`)) {
         seqs.push(Number(r.server_seq));

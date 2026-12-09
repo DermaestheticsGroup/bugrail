@@ -65,6 +65,17 @@ INSERT INTO sync_meta (key, value) VALUES ('seq', 0) ON CONFLICT(key) DO NOTHING
 INSERT INTO sync_meta (key, value) VALUES ('schema_version', 0) ON CONFLICT(key) DO NOTHING;
 `;
 
+export const TC_EVENTS_SQL = `
+-- Test case runs and review decisions, insert-only: state, court and metrics are derived from these rows, never stored.
+-- server_at is stamped by the server on accept, so metrics use one clock even when a device clock is off.
+CREATE TABLE IF NOT EXISTS tc_events (
+  id TEXT PRIMARY KEY, testcase_id TEXT, kind TEXT, at TEXT, server_at TEXT, email TEXT, status TEXT,
+  evidence TEXT, decision TEXT, reason TEXT, note TEXT, server_seq INTEGER
+);
+CREATE INDEX IF NOT EXISTS tc_events_seq ON tc_events(server_seq);
+CREATE INDEX IF NOT EXISTS tc_events_tc ON tc_events(testcase_id);
+`;
+
 export const WORKSPACES_SQL = `
 -- Server-only. Admin-managed; delivery to browsers arrives with the client shell.
 CREATE TABLE IF NOT EXISTS workspaces (id TEXT PRIMARY KEY, name TEXT, created_at TEXT);
@@ -87,8 +98,8 @@ CREATE TABLE IF NOT EXISTS rejected (row_id TEXT NOT NULL, tbl TEXT NOT NULL, re
 export type Migration = readonly [number, string, string];
 
 export const MIGRATIONS: Record<'server' | 'local', Migration[]> = {
-  server: [[1, '001_core.sql', CORE_SQL], [2, '002_server.sql', SERVER_SQL], [5, '005_workspaces.sql', WORKSPACES_SQL]],
-  local: [[1, '001_core.sql', CORE_SQL], [3, '003_local.sql', LOCAL_SQL], [4, '004_local_rejected.sql', LOCAL_REJECTED_SQL]],
+  server: [[1, '001_core.sql', CORE_SQL], [2, '002_server.sql', SERVER_SQL], [5, '005_workspaces.sql', WORKSPACES_SQL], [6, '006_tc_events.sql', TC_EVENTS_SQL]],
+  local: [[1, '001_core.sql', CORE_SQL], [3, '003_local.sql', LOCAL_SQL], [4, '004_local_rejected.sql', LOCAL_REJECTED_SQL], [6, '006_tc_events.sql', TC_EVENTS_SQL]],
 };
 
 // One version for both scopes, so a client and server compare like with like.
