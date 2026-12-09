@@ -4,7 +4,7 @@ import * as XLSX from 'xlsx';
 import { applyMigrations } from '../db/migrate';
 import { createClock } from '../lib/hlc';
 import { createFile, type Ctx } from '../lib/client/repo';
-import { arrayToCSV, bugExportRows, importTestcases, makeBackup, parseBackup, parseImport, restoreBackup, tcExportColumns, tcExportRows, tcWorkbook, templateWorkbook, workbookBytes, BUG_COLUMNS } from '../lib/client/io';
+import { arrayToCSV, bugExportRows, importTestcases, planImport, makeBackup, parseBackup, parseImport, restoreBackup, tcExportColumns, tcExportRows, tcWorkbook, templateWorkbook, workbookBytes, BUG_COLUMNS } from '../lib/client/io';
 import type { Db, Row } from '../lib/db-types';
 
 let db: Db, ctx: Ctx, fid: string;
@@ -49,6 +49,26 @@ describe('import', () => {
     expect(rows.map((r) => [r.module, r.status, r.code, r.created_by])).toEqual([['Login', 'Open', null, 'alice@bugrail.test'], ['Cart', 'Open', null, 'alice@bugrail.test']]);
     expect(String(rows[0].steps)).toContain('<li>');
     expect((await db.all("SELECT * FROM activity_log WHERE action = 'testcase_create'")).length).toBe(1);
+  });
+  test('export then re-import unchanged: nothing changes; edited cells update the same rows by key', async () => {
+    await importTestcases(ctx, fid, parseImport(book({ Login: [header, ['Login', 'one', '', 'Positive', ''], ['Login', 'two', '', 'Positive', '']] })));
+    const before = (await db.all('SELECT * FROM testcases ORDER BY rowid')) as Row[];
+    const cols = tcExportColumns([]);
+    const sheet = () => [cols.map((c) => c.label), ...tcExportRows(before, []).map((r) => cols.map((c) => String(r[c.key] ?? '')))];
+    const same = planImport(parseImport(book({ Login: sheet() })).rows, before);
+    expect([same.add.length, same.update.length, same.same, same.conflicts]).toEqual([0, 0, 2, []]);
+    // Rename the scenario in Excel: matched by BugRail Key, so it updates instead of adding a copy.
+    const edited = sheet();
+    edited[1][cols.findIndex((c) => c.key === 'scenario')] = 'one renamed';
+    const p = planImport(parseImport(book({ Login: edited })).rows, before);
+    expect([p.add.length, p.update.length, p.update[0].patch]).toEqual([0, 1, { scenario: 'one renamed' }]);
+    // A key from somewhere else is refused, never inserted.
+    edited[1][cols.findIndex((c) => c.key === 'id')] = 'tc-elsewhere';
+    expect(planImport(parseImport(book({ Login: edited })).rows, before).conflicts[0]).toContain('tc-elsewhere');
+  });
+  test('a non-Open status without evidence is imported as Open with a warning', () => {
+    const p = planImport([{ module: 'M', scenario: 's', status: 'Passed' }], []);
+    expect([p.add[0].status, p.warnings.length]).toEqual(['Open', 1]);
   });
   test('one bad row blocks the whole file: nothing is written and the message names the sheet and row', async () => {
     const parsed = parseImport(book({ Login: [header, ['Login', 'ok one', '', 'Positive', ''], ['Login', '', '', 'Sideways', '']] }));

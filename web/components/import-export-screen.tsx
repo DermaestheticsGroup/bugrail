@@ -3,12 +3,14 @@
 import { useState } from 'react';
 import { FILE_SCOPE_SQL } from '@/lib/client/analytics';
 import {
-  BUG_COLUMNS, arrayToCSV, bugExportRows, bugWorkbook, importTestcases, makeBackup, parseBackup, parseImport, restoreBackup, tcExportColumns, tcExportRows, tcWorkbook, templateWorkbook, workbookBytes,
+  BUG_COLUMNS, arrayToCSV, bugExportRows, bugWorkbook, importTestcases, makeBackup, parseBackup, parseImport, planImport, planSummary, restoreBackup, tcExportColumns, tcExportRows, tcWorkbook, templateWorkbook, workbookBytes,
 } from '@/lib/client/io';
 import { statusMaster, statusName } from '@/lib/client/bug-model';
 import { logActivity } from '@/lib/client/repo';
 import { ALL_WS } from '@/lib/client/nav';
 import { can } from '@/lib/domain/auth';
+import type { TcEvent } from '@/lib/domain/review';
+import type { Row } from '@/lib/db-types';
 import { useApp } from './app-provider';
 import { useLive } from './use-live';
 
@@ -53,11 +55,19 @@ export default function ImportExport({ ws }: { ws: string }) {
 
   const doImport = (file: File) => guard(async () => {
     if (!fileId) throw new Error('Buat file test case dulu.');
-    const n = await importTestcases(ctx, fileId, parseImport(await file.arrayBuffer()));
-    ok(`Berhasil menambahkan ${n} test case.`);
+    const parsed = parseImport(await file.arrayBuffer());
+    if (parsed.errors.length) throw new Error(parsed.errors.slice(0, 8).join('\n'));
+    // Dry run first: the user sees exactly what will be added, updated or refused before anything is saved.
+    const plan = planImport(parsed.rows, (await ctx.db.all('SELECT * FROM testcases WHERE file_id = ? AND deleted_at IS NULL', fileId)) as Row[]);
+    const detail = [...plan.conflicts, ...plan.warnings].slice(0, 10).join('\n');
+    if (plan.conflicts.length) throw new Error(`Import dibatalkan: ${planSummary(plan)}\n${detail}`);
+    if (!confirm(`Pratinjau import: ${planSummary(plan)}.${detail ? `\n\n${detail}` : ''}\n\nSimpan?`)) return;
+    const n = await importTestcases(ctx, fileId, parsed, plan);
+    ok(`Import selesai: ${planSummary(plan)} (${n} baris ditulis).`);
   });
   const exportTc = (kind: 'xlsx' | 'csv') => guard(async () => {
-    const rows = tcExportRows(await tcRows(), await labels());
+    const events = (await ctx.db.all(`SELECT * FROM tc_events WHERE testcase_id IN (SELECT id FROM testcases WHERE deleted_at IS NULL AND (${scope.sql}))`, ...scope.params)) as unknown as TcEvent[];
+    const rows = tcExportRows(await tcRows(), await labels(), events);
     const cols = tcExportColumns(await labels());
     if (kind === 'xlsx') download(workbookBytes(tcWorkbook(rows, cols)), `TestCases_${today()}.xlsx`, XLSX_TYPE);
     else download(arrayToCSV(rows, cols), `TestCases_${today()}.csv`, 'text/csv');
