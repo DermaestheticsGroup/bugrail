@@ -31,12 +31,12 @@ export function workingDaysBetween(from: string, to: string, holidays = HOLIDAYS
   return n;
 }
 
-export interface CourtTime { internal: number; vendor: number; open: { court: 'internal' | 'vendor'; since: string; days: number; overdue: boolean } | null }
+export interface CourtTime { internal: number; vendor: number; visited: { internal: boolean; vendor: boolean }; open: { court: 'internal' | 'vendor'; since: string; days: number; overdue: boolean } | null }
 
 // Total working days a test case spent in each court, plus the clock still running now (if any).
 export function courtTime(events: TcEvent[], now: string, holidays = HOLIDAYS): CourtTime {
   const ev = events.slice().sort((x, y) => eventTime(x).localeCompare(eventTime(y)) || x.id.localeCompare(y.id));
-  const out: CourtTime = { internal: 0, vendor: 0, open: null };
+  const out: CourtTime = { internal: 0, vendor: 0, visited: { internal: false, vendor: false }, open: null };
   let court: 'internal' | 'vendor' | null = null, since = '';
   const close = (at: string) => { if (court) out[court] += workingDaysBetween(since, at, holidays); };
   for (const e of ev) {
@@ -45,7 +45,7 @@ export function courtTime(events: TcEvent[], now: string, holidays = HOLIDAYS): 
     if (e.kind === 'run' && e.status && e.status !== 'Open') next = 'internal';
     else if (e.kind === 'review') next = e.decision === 'approved' ? null : 'vendor';
     // A second run while QA already holds the case keeps QA's clock running from the first one.
-    if (next !== court) { close(at); court = next; since = at; }
+    if (next !== court) { close(at); court = next; since = at; if (court) out.visited[court] = true; }
   }
   if (court) {
     const days = workingDaysBetween(since, now, holidays);
@@ -64,7 +64,7 @@ export function slaStats(byCase: TcEvent[][], now: string, holidays = HOLIDAYS):
     if (!ev.length) continue;
     const t = courtTime(ev, now, holidays);
     for (const c of ['internal', 'vendor'] as const) {
-      if (t[c] || t.open?.court === c) { acc[c].sum += t[c]; acc[c].n++; }
+      if (t.visited[c]) { acc[c].sum += t[c]; acc[c].n++; }
     }
     if (t.open) { acc[t.open.court].open++; if (t.open.overdue) acc[t.open.court].overdue++; }
   }

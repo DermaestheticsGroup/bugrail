@@ -44,4 +44,12 @@ describe('slaStats', () => {
     expect(s.internal).toMatchObject({ open: 1, overdue: 1 });
     expect(s.vendor).toMatchObject({ open: 1, overdue: 0 });
   });
+  test('a same-day decision counts as 0 days in the average', () => {
+    const s = slaStats([
+      [e('1', '2026-12-07T02:00:00Z', { status: 'Passed' }), e('2', '2026-12-07T05:00:00Z', { kind: 'review', decision: 'approved' })],
+      [e('3', '2026-12-07T02:00:00Z', { status: 'Passed' }), e('4', '2026-12-09T02:00:00Z', { kind: 'review', decision: 'approved' })],
+    ], '2026-12-11T02:00:00Z', NO_HOLIDAYS);
+    expect(s.internal.avgDays).toBe(1);
+    expect(s.vendor.avgDays).toBe(0);
+  });
 });
