@@ -5,7 +5,8 @@ import type { Db, Row } from '../db-types';
 import { TC_IMPORT } from '../domain/forms';
 import { stepsHtmlToText, textToStepsHtml } from '../domain/steps';
 import { TABLES, type SyncedTable } from '../../db/tables';
-import { createTestcase, logActivity, softDelete, upsertRow, type Ctx } from './repo';
+import { addTcEvent, createTestcase, logActivity, softDelete, upsertRow, type Ctx } from './repo';
+import { COURT_LABEL, STATE_LABEL, deriveReview, eventTime, type TcEvent } from '../domain/review';
 import { TC_STATUSES, TC_TYPES } from './testcase-model';
 import { bugCodeOf } from './bug-model';
 
@@ -13,7 +14,14 @@ const text = (v: unknown) => (v === null || v === undefined ? '' : String(v));
 
 export interface Col { key: string; label: string; width?: number; list?: string[] }
 
+// BugRail Key (the internal id) makes a re-import update the same row even after Module/Scenario text is edited in Excel.
+// The review columns are read-only on import: decisions are made in the app, where they are logged.
+export const REVIEW_COLUMNS: Col[] = [
+  { key: 'review', label: 'Review', width: 18 }, { key: 'court', label: 'Court', width: 12 },
+  { key: 'reviewed_by', label: 'Reviewed By', width: 22 }, { key: 'reviewed_at', label: 'Reviewed At', width: 20 }, { key: 'review_reason', label: 'Review Reason', width: 24 },
+];
 export const TC_COLUMNS: Col[] = [
+  { key: 'id', label: 'BugRail Key', width: 24 },
   { key: 'code', label: 'Test Case ID', width: 14 }, { key: 'module', label: 'Module', width: 16 }, { key: 'role_user', label: 'Role User', width: 14 },
   { key: 'scenario', label: 'Scenario', width: 30 }, { key: 'test_case', label: 'Test Case', width: 30 }, { key: 'preconditions', label: 'Pre Kondisi', width: 24 },
   { key: 'steps', label: 'Test Step', width: 30 }, { key: 'test_data', label: 'Test Data', width: 24 }, { key: 'type_test', label: 'Type Test', width: 12, list: TC_TYPES },
@@ -41,14 +49,21 @@ export function arrayToCSV(rows: Record<string, unknown>[], cols: Col[]): string
 const extra = (r: Row): Record<string, unknown> => { try { return r.extra ? JSON.parse(String(r.extra)) : {}; } catch { return {}; } };
 
 // Rows ready for a sheet: steps as plain text, custom fields as extra columns, numbering restarting per call.
-export function tcExportRows(tcs: Row[], fieldLabels: string[]): Record<string, unknown>[] {
+export function tcExportRows(tcs: Row[], fieldLabels: string[], events: TcEvent[] = []): Record<string, unknown>[] {
+  const by = new Map<string, TcEvent[]>();
+  for (const e of events) by.set(e.testcase_id, [...(by.get(e.testcase_id) ?? []), e]);
   return tcs.map((t, i) => {
     let custom: Record<string, unknown> = {};
     try { custom = t.custom_fields ? JSON.parse(String(t.custom_fields)) : {}; } catch { /* a bad blob exports as empty */ }
-    return { no: i + 1, ...t, ...Object.fromEntries(fieldLabels.map((l) => [l, custom[l] ?? ''])), steps: stepsHtmlToText(text(t.steps)) };
+    const v = deriveReview(by.get(String(t.id)) ?? []);
+    const r = v.lastReview;
+    return {
+      no: i + 1, ...t, ...Object.fromEntries(fieldLabels.map((l) => [l, custom[l] ?? ''])), steps: stepsHtmlToText(text(t.steps)),
+      review: STATE_LABEL[v.state], court: COURT_LABEL[v.court], reviewed_by: r?.email ?? '', reviewed_at: r ? eventTime(r) : '', review_reason: r?.reason ?? '',
+    };
   });
 }
-export const tcExportColumns = (fieldLabels: string[]): Col[] => [{ key: 'no', label: 'No' }, ...TC_COLUMNS, ...fieldLabels.map((l) => ({ key: l, label: l }))];
+export const tcExportColumns = (fieldLabels: string[]): Col[] => [{ key: 'no', label: 'No' }, ...TC_COLUMNS, ...fieldLabels.map((l) => ({ key: l, label: l })), ...REVIEW_COLUMNS];
 
 export function bugExportRows(bugs: Row[], tcLabel: (id: unknown) => string, statusLabel: (code: unknown) => string): Record<string, unknown>[] {
   return bugs.map((b) => {
@@ -88,7 +103,7 @@ export function bugWorkbook(rows: Record<string, unknown>[]): XLSX.WorkBook {
 
 // The import template: a header row (Module and Scenario marked *) and one sample row.
 export function templateWorkbook(): XLSX.WorkBook {
-  const cols = TC_COLUMNS.filter((c) => c.key !== 'code').map((c) => (['module', 'scenario'].includes(c.key) ? { ...c, label: `${c.label} *` } : c));
+  const cols = TC_COLUMNS.filter((c) => c.key !== 'code' && c.key !== 'id').map((c) => (['module', 'scenario'].includes(c.key) ? { ...c, label: `${c.label} *` } : c));
   const sample: Record<string, string> = {
     module: 'Login', role_user: 'Customer', scenario: 'Login dengan kredensial valid', test_case: 'Verifikasi login sukses dengan email & password valid', preconditions: 'User terdaftar',
     steps: '1. Buka app\n2. Input email/password\n3. Klik Login', test_data: 'email: user@test.com / password: Test1234', type_test: 'Positive', expected_result: 'User masuk ke Dashboard',
@@ -114,30 +129,93 @@ export function parseImport(data: ArrayBuffer | Uint8Array): ParsedImport {
   return { rows: sheets.flatMap((s) => s.rows), errors: sheets.flatMap((s) => s.errors), sheetsUsed: sheets.filter((s) => s.rows.length).length, unknown: [...new Set(sheets.flatMap((s) => s.unknown))] };
 }
 
-// Nothing is written unless the whole file is valid (legacy). New rows get no code: the server numbers them on push, in file order per module.
-export async function importTestcases(ctx: Ctx, fileId: string, parsed: ParsedImport): Promise<number> {
+/* What an import would do, without writing: the dry-run the screen shows before anything is saved.
+   A row matches an existing test case in this file by BugRail Key, else Test Case ID, else Module+Scenario+Test Case text.
+   A row carrying a key that is not in this file is a conflict, never a new row (it came from another file or was deleted).
+   Updates never blank a field (empty cells keep the stored value) and a status other than Open needs evidence. */
+export interface ImportPlan {
+  add: Record<string, string>[]; update: { id: string; patch: Row }[]; same: number;
+  conflicts: string[]; warnings: string[];
+}
+const IMPORT_COLS: [string, string][] = [
+  ['roleUser', 'role_user'], ['scenario', 'scenario'], ['testCase', 'test_case'], ['preconditions', 'preconditions'], ['testData', 'test_data'],
+  ['expectedResult', 'expected_result'], ['actualResult', 'actual_result'], ['evidence', 'evidence'], ['typeTest', 'type_test'], ['module', 'module'],
+];
+const norm = (v: unknown) => text(v).replace(/[ \t]*\r?\n[ \t]*/g, '\n').trim();
+const tripleKey = (m: unknown, s: unknown, t: unknown) => [m, s, t].map((v) => text(v).trim().replace(/\s+/g, ' ').toLowerCase()).join('|');
+
+export function planImport(rows: Record<string, string>[], existing: Row[]): ImportPlan {
+  const byId = new Map(existing.map((t) => [String(t.id), t]));
+  const byCode = new Map(existing.filter((t) => t.code).map((t) => [String(t.code).toLowerCase(), t]));
+  const byText = new Map(existing.map((t) => [tripleKey(t.module, t.scenario, t.test_case), t]));
+  const plan: ImportPlan = { add: [], update: [], same: 0, conflicts: [], warnings: [] };
+  const seen = new Set<string>();
+  rows.forEach((r) => {
+    const label = `${r.code || r.testCase || '-'} (${r.module} / ${r.scenario})`;
+    let tc: Row | undefined;
+    if (r.key) { tc = byId.get(r.key); if (!tc) { plan.conflicts.push(`${label}: BugRail Key ${r.key} tidak ada di file ini`); return; } }
+    tc ??= (r.code ? byCode.get(r.code.toLowerCase()) : undefined) ?? byText.get(tripleKey(r.module, r.scenario, r.testCase));
+    const ident = tc ? String(tc.id) : `new:${tripleKey(r.module, r.scenario, r.testCase)}`;
+    if (seen.has(ident)) { plan.warnings.push(`${label}: baris dobel di file, hanya baris pertama yang dipakai`); return; }
+    seen.add(ident);
+    if (!tc) {
+      const add = { ...r };
+      if (add.status && add.status !== 'Open' && !text(add.evidence).trim()) { plan.warnings.push(`${label}: status ${add.status} tanpa evidence, disimpan sebagai Open`); add.status = 'Open'; }
+      plan.add.push(add);
+      return;
+    }
+    const patch: Row = {};
+    for (const [from, to] of IMPORT_COLS) if (r[from] && norm(r[from]) !== norm(tc[to])) patch[to] = r[from];
+    if (r.steps && norm(r.steps) !== norm(stepsHtmlToText(text(tc.steps)))) patch.steps = textToStepsHtml(r.steps);
+    const evidence = text(patch.evidence ?? tc.evidence);
+    if (r.status && r.status !== 'Open' && r.status !== tc.status) {
+      if (evidence.trim()) patch.status = r.status;
+      else plan.warnings.push(`${label}: status ${r.status} diabaikan, evidence kosong`);
+    }
+    if (Object.keys(patch).length) plan.update.push({ id: String(tc.id), patch }); else plan.same++;
+  });
+  return plan;
+}
+
+export const planSummary = (p: ImportPlan) =>
+  `${p.add.length} baru, ${p.update.length} diperbarui, ${p.same} sama${p.conflicts.length ? `, ${p.conflicts.length} konflik` : ''}${p.warnings.length ? `, ${p.warnings.length} peringatan` : ''}`;
+
+// Nothing is written unless the whole file is valid and conflict-free. New rows get no code: the server numbers them on push.
+// Returns the number of rows added or updated.
+export async function importTestcases(ctx: Ctx, fileId: string, parsed: ParsedImport, plan?: ImportPlan): Promise<number> {
   if (parsed.errors.length) throw new Error(parsed.errors.slice(0, 8).join('\n'));
   if (!parsed.rows.length) throw new Error('Tidak ada test case di file.');
+  const p = plan ?? planImport(parsed.rows, (await ctx.db.all('SELECT * FROM testcases WHERE file_id = ? AND deleted_at IS NULL', fileId)) as Row[]);
+  if (p.conflicts.length) throw new Error(p.conflicts.slice(0, 8).join('\n'));
   const ws = ((await ctx.db.get('SELECT workspace_id FROM files WHERE id = ?', fileId)) as Row | undefined)?.workspace_id as string | null ?? null;
   const blocked = ctx.writeBlock?.();
   if (blocked) throw new Error(blocked);
   const created: string[] = [];
   try {
-    for (const r of parsed.rows) {
+    for (const r of p.add) {
       const row = await createTestcase(ctx, fileId, {
       module: r.module, role_user: r.roleUser || '', scenario: r.scenario, test_case: r.testCase || '', preconditions: r.preconditions || '',
       steps: textToStepsHtml(r.steps || ''), test_data: r.testData || '', expected_result: r.expectedResult || '', actual_result: r.actualResult || '',
       evidence: r.evidence || '', status: r.status || 'Open', type_test: r.typeTest || 'Positive', execution_date: '',
       });
       created.push(String(row.id));
+      if (r.status && r.status !== 'Open') await addTcEvent(ctx, String(row.id), 'run', { status: r.status, evidence: r.evidence || '' });
+    }
+    for (const u of p.update) {
+      await upsertRow(ctx, 'testcases', u.id, u.patch);
+      // A changed result from Excel is a run like any other: it re-opens review if the case was already decided.
+      if (u.patch.status || u.patch.evidence) {
+        const cur = (await ctx.db.get('SELECT status, evidence FROM testcases WHERE id = ?', u.id)) as Row;
+        if (cur.status !== 'Open') await addTcEvent(ctx, u.id, 'run', { status: cur.status, evidence: cur.evidence ?? '' });
+      }
     }
   } catch (e) {
     const stuck: string[] = [];
     for (const id of created) await softDelete({ ...ctx, writeBlock: undefined }, 'testcases', id).catch(() => { stuck.push(id); }); // the block that stopped the import must not stop its undo
     throw stuck.length ? new Error(`${(e as Error).message} (gagal membatalkan ${stuck.length} baris yang sudah tertulis: ${stuck.join(', ')})`) : e;
   }
-  await logActivity(ctx, ws, 'testcase_create', `${parsed.rows.length} test case di-import dari ${parsed.sheetsUsed} sheet`);
-  return parsed.rows.length;
+  await logActivity(ctx, ws, 'testcase_create', `Import dari ${parsed.sheetsUsed} sheet: ${planSummary(p)}`);
+  return p.add.length + p.update.length;
 }
 
 // JSON backup of this device's copy of the synced tables. Restore upserts by id with fresh clocks, so it merges into what is there.

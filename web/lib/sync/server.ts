@@ -112,6 +112,10 @@ async function denyReason(tx: Tx, u: User, perms: RolePermissions | null, tbl: S
     const tc = await tx.get('SELECT file_id FROM testcases WHERE id = ?', row.testcase_id);
     return tc && (await fileVisible(tx, u, tc.file_id)) ? null : 'test case not visible';
   }
+  if (tbl === 'testcases' && !row.deleted_at && row.status && row.status !== 'Open' && !String(row.evidence ?? '').trim()) {
+    const existing = await tx.get('SELECT status, evidence FROM testcases WHERE id = ?', row.id);
+    if (!existing || row.status !== existing.status || String(row.evidence ?? '') !== String(existing.evidence ?? '')) return 'a non-Open status needs evidence';
+  }
   if (isAdmin(u)) return null;
   switch (tbl) {
     case 'files': {
@@ -137,15 +141,12 @@ async function denyReason(tx: Tx, u: User, perms: RolePermissions | null, tbl: S
     }
     case 'testcases': {
       if (typeof row.file_id !== 'string') return 'bad file_id';
-      const existing = await tx.get('SELECT file_id, status, evidence FROM testcases WHERE id = ?', row.id);
+      const existing = await tx.get('SELECT file_id FROM testcases WHERE id = ?', row.id);
       if (existing && !(await fileVisible(tx, u, existing.file_id))) return 'test case not visible';
       if (existing && existing.file_id !== row.file_id) return 'only admin can move a test case';
       if (!(await fileVisible(tx, u, row.file_id))) return 'file not visible';
       const need = !existing ? 'testcase_create' : row.deleted_at ? 'testcase_delete' : 'testcase_update';
       if (!ok(need)) return `not allowed: ${need}`;
-      // A result without evidence is not a result: same rule as the Run form, now also for imports and scripts.
-      const changesResult = !existing || row.status !== existing.status || String(row.evidence ?? '') !== String(existing.evidence ?? '');
-      if (!row.deleted_at && changesResult && row.status &&row.status !== 'Open' && !String(row.evidence ?? '').trim()) return 'a non-Open status needs evidence';
       return null;
     }
     case 'bugs': {

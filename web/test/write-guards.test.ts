@@ -25,6 +25,10 @@ describe('server write guards', () => {
     const ok = await push(db, USERS.alice, [{ tbl: 'testcases', row: tc({ status: 'Passed', evidence: 'https://x' }) }]);
     expect(ok.accepted).toEqual(['t1']);
   });
+  test('admins are held to the same evidence rule', async () => {
+    const r = await push(db, USERS.admin, [{ tbl: 'testcases', row: tc({ status: 'Failed' }) }]);
+    expect(r.rejected[0].reason).toBe('a non-Open status needs evidence');
+  });
   test('the vendor seed role can neither review nor verify bug fixes', () => {
     expect(can({ role: 'qa_vendor' }, 'testcase_approve')).toBe(false);
     expect(can({ role: 'qa_vendor' }, 'bugreport_statusQA')).toBe(false);

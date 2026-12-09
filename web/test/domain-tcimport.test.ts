@@ -14,7 +14,10 @@ test('test case import aliases and row errors', () => {
   assert.strictEqual(TC_IMPORT.field('Test Steps'), 'steps');
   assert.strictEqual(TC_IMPORT.field('expected_result'), 'expectedResult');
   assert.strictEqual(TC_IMPORT.field('Skenario'), 'scenario');
-  assert.strictEqual(TC_IMPORT.field('Test Case ID'), '_skip');
+  // Identity columns: re-import updates the same row instead of adding a copy.
+  assert.strictEqual(TC_IMPORT.field('Test Case ID'), 'code');
+  assert.strictEqual(TC_IMPORT.field('BugRail Key'), 'key');
+  assert.strictEqual(TC_IMPORT.field('Court'), '_skip');
   assert.strictEqual(TC_IMPORT.field('Prioritas'), null);
 
   const out = TC_IMPORT.parseSheet('Login', [

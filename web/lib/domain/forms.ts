@@ -55,11 +55,14 @@ export const TC_IMPORT = {
     testData: ['testdata', 'data', 'datauji'],
     expectedResult: ['expectedresult', 'expectedresults', 'expected', 'hasilyangdiharapkan', 'hasildiharapkan', 'ekspektasi'],
     typeTest: ['typetest', 'testtype', 'type', 'tipe', 'tipetest', 'jenistest'],
-    evidence: ['evidence', 'bukti'],
+    evidence: ['evidence', 'bukti', 'evidencelink', 'linkevidence', 'attachment', 'attachments', 'lampiran', 'screenshot'],
     status: ['status', 'statustest', 'statuseksekusi'],
     actualResult: ['actualresult', 'actual', 'hasilaktual'],
-    // Known columns that are never imported (ids are renumbered, date set on Run).
-    _skip: ['testcaseid', 'id', 'no', 'executiondate']
+    // Identity for re-import: the stable internal key first, the display code second (see lib/client/io.ts planImport).
+    key: ['bugrailkey'],
+    code: ['testcaseid'],
+    // Known columns that are never imported: numbering, run date and the read-only review columns of the export.
+    _skip: ['id', 'no', 'executiondate', 'review', 'court', 'reviewedby', 'reviewedat', 'reviewreason']
   },
   field(header: unknown): string | null{
     const n = String(header).toLowerCase().replace(/[^a-z0-9]/g, '');
