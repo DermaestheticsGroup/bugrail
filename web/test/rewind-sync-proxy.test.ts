@@ -1,7 +1,8 @@
 import { expect, mock, test } from "bun:test";
 import { NextRequest } from "next/server";
 
-mock.module("@/lib/server/session", () => ({ requireUser: async () => ({ id: 1 }) }));
+const realSession = await import("@/lib/server/session");
+mock.module("@/lib/server/session", () => ({ ...realSession, requireUser: async () => ({ id: 1 }) }));
 process.env.REWIND_TURSO_DATABASE_URL = "libsql://example.invalid";
 
 const { POST } = await import("../app/api/rewind/sync/[...path]/route");

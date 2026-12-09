@@ -3,7 +3,8 @@ import { mergeArgs, mergeSql } from '../lww';
 import { nextInScope } from '../id-gen';
 import type { Db, Row, Tx } from '../db-types';
 import type { User } from './users';
-import { can, type RolePermissions } from '../domain/auth';
+import { can, normalizeEmail, type RolePermissions } from '../domain/auth';
+import { deriveReview, reviewError, type TcEvent } from '../domain/review';
 import { moduleAbbrev } from '../domain/ids';
 import { statusTransitionRule } from '../domain/status';
 
@@ -60,6 +61,7 @@ function visibilityFilter(tbl: SyncedTable, u: User): { sql: string; params: str
       };
     case 'activity_log': return { sql: `workspace_id IN (${inList(w.length)})`, params: w };
     case 'testcases': return { sql: `file_id IN (${vf.sql})`, params: vf.params };
+    case 'tc_events': return { sql: `testcase_id IN (SELECT id FROM testcases WHERE file_id IN (${vf.sql}))`, params: vf.params };
     default: return { sql: '0', params: [] };
   }
 }
@@ -88,7 +90,25 @@ async function denyReason(tx: Tx, u: User, perms: RolePermissions | null, tbl: S
     const ev = await tx.get(`SELECT bug_id FROM ${tbl} WHERE id = ?`, row.id);
     if (ev && ev.bug_id !== row.bug_id) return 'id belongs to another bug';
   }
+  if (tbl === 'tc_events') {
+    const ev = await tx.get('SELECT testcase_id FROM tc_events WHERE id = ?', row.id);
+    if (ev && ev.testcase_id !== row.testcase_id) return 'id belongs to another test case';
+    // The log is evidence of who did what: nobody, admin included, writes an event in someone else's name.
+    if (normalizeEmail(row.email) !== normalizeEmail(u.email)) return 'event author is not you';
+  }
   if (tbl === 'file_shares' && row.id !== `${row.file_id}:${row.workspace_id}`) return 'bad share id';
+  if (tbl === 'tc_events') {
+    if (row.kind !== 'run' && row.kind !== 'review') return 'bad event kind';
+    if (row.kind === 'review') {
+      if (!ok('testcase_approve')) return 'not allowed: testcase_approve';
+      const prior = (await tx.all('SELECT * FROM tc_events WHERE testcase_id = ?', row.testcase_id)) as unknown as TcEvent[];
+      const lastRun = deriveReview(prior).lastRun;
+      const err = reviewError({ decision: String(row.decision), reason: row.reason as string, note: row.note as string }, !!lastRun && lastRun.status !== 'Open');
+      if (err) return err;
+    } else if (!ok('testcase_update')) return 'not allowed: testcase_update';
+    const tc = await tx.get('SELECT file_id FROM testcases WHERE id = ?', row.testcase_id);
+    return tc && (await fileVisible(tx, u, tc.file_id)) ? null : 'test case not visible';
+  }
   if (isAdmin(u)) return null;
   switch (tbl) {
     case 'files': {
@@ -184,6 +204,7 @@ export async function push(db: Db, user: User, input: unknown[], touched?: Set<s
       const reason = await denyReason(tx, user, perms, tbl, row);
       if (reason) { result.rejected.push({ id, tbl, reason }); continue; }
       if (TABLES[tbl].columns.includes('code')) row.code = null; // the server owns codes
+      if (tbl === 'tc_events') row.server_at = new Date().toISOString(); // one clock for metrics, whatever the device says
       row.server_seq = seq + 1;
       const before = tbl === 'files' ? await tx.get('SELECT workspace_id FROM files WHERE id = ?', row.id)
         : tbl === 'bugs' ? await tx.get('SELECT f.workspace_id FROM bugs b JOIN files f ON f.id = b.file_id WHERE b.id = ?', row.id) : null;
@@ -224,7 +245,10 @@ export async function push(db: Db, user: User, input: unknown[], touched?: Set<s
     await tx.run("UPDATE sync_meta SET value = ? WHERE key = 'seq'", seq);
     if (touched) {
       for (const [, s] of sent) {
-        const fid = s.tbl === 'files' ? s.row.id : s.tbl === 'bug_events' ? (await tx.get('SELECT file_id FROM bugs WHERE id = ?', s.row.bug_id))?.file_id : s.row.file_id;
+        const fid = s.tbl === 'files' ? s.row.id
+          : s.tbl === 'bug_events' ? (await tx.get('SELECT file_id FROM bugs WHERE id = ?', s.row.bug_id))?.file_id
+          : s.tbl === 'tc_events' ? (await tx.get('SELECT file_id FROM testcases WHERE id = ?', s.row.testcase_id))?.file_id
+          : s.row.file_id;
         if (s.tbl === 'activity_log' && typeof s.row.workspace_id === 'string') touched.add(s.row.workspace_id);
         if (typeof fid !== 'string') continue;
         const f = await tx.get('SELECT workspace_id FROM files WHERE id = ?', fid);

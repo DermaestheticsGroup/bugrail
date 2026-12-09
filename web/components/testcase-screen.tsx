@@ -13,6 +13,8 @@ import { useLive } from './use-live';
 import { FileList } from './file-list';
 import TestforgePanel from './testforge-panel';
 import { myMemory, translateFile } from '@/lib/client/ai-tools';
+import { reviewTestcase } from '@/lib/client/review';
+import { COURT_LABEL, RETURN_REASONS, STATE_LABEL, deriveReview, eventTime, type Decision, type ReviewView, type TcEvent } from '@/lib/domain/review';
 
 const s = (v: unknown) => (typeof v === 'string' ? v : '');
 
@@ -33,12 +35,18 @@ function FileView({ ws, fileId }: { ws: string; fileId: string }) {
   const [n, setN] = useState(0);
   const [ui, setUi] = useState(defaultTcUi);
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [mode, setMode] = useState<{ kind: 'none' } | { kind: 'form'; id: string | null } | { kind: 'run'; id: string } | { kind: 'detail'; id: string }>({ kind: 'none' });
+  const [mode, setMode] = useState<{ kind: 'none' } | { kind: 'form'; id: string | null } | { kind: 'run'; id: string } | { kind: 'detail'; id: string } | { kind: 'review'; ids: string[] }>({ kind: 'none' });
   const [err, setErr] = useState<string | null>(null);
   const [forge, setForge] = useState(false);
   const [busy, setBusy] = useState(false);
   const file = useLive('SELECT id, name FROM files WHERE id = ? AND deleted_at IS NULL', [fileId], n);
   const all = useLive('SELECT * FROM testcases WHERE file_id = ? AND deleted_at IS NULL ORDER BY rowid', [fileId], n);
+  const events = useLive('SELECT e.* FROM tc_events e JOIN testcases t ON t.id = e.testcase_id WHERE t.file_id = ?', [fileId], n);
+  const reviews = useMemo(() => {
+    const by = new Map<string, TcEvent[]>();
+    for (const e of (events ?? []) as unknown as TcEvent[]) by.set(e.testcase_id, [...(by.get(e.testcase_id) ?? []), e]);
+    return new Map([...by].map(([id, ev]) => [id, deriveReview(ev)]));
+  }, [events]);
   const defs = useLive("SELECT label FROM custom_field_defs WHERE deleted_at IS NULL ORDER BY server_seq, rowid", [], n);
   const rows = useMemo(() => filterTestcases(all ?? [], ui), [all, ui]);
   const pg = paginate(rows, ui.page, ui.pageSize);
@@ -76,13 +84,14 @@ function FileView({ ws, fileId }: { ws: string; fileId: string }) {
         <div data-testid="bulk-bar">
           {sel.length} selected{' '}
           {c.can('testcase_update') ? <select aria-label="Bulk status" value="" onChange={(e) => { const v = e.target.value; if (v) void run(async () => { await bulkTestcaseStatus(app.ctx!, sel, v); setSelected(new Set()); }); }}><option value="">Set status…</option>{TC_STATUSES.map((m) => <option key={m}>{m}</option>)}</select> : null}
+          {c.can('testcase_approve') ? <button type="button" onClick={() => setMode({ kind: 'review', ids: sel })}>Review selected</button> : null}
           {c.can('testcase_delete') ? <button type="button" onClick={() => void run(async () => { if (confirm(`Delete ${sel.length} test cases?`)) { await bulkTestcaseDelete(app.ctx!, sel); setSelected(new Set()); } })}>Delete selected</button> : null}
         </div>
       ) : null}
       <table data-testid="tc-table">
         <thead><tr>
           <th><input type="checkbox" aria-label="Select page" checked={ids.length > 0 && ids.every((i) => selected.has(i))} onChange={(e) => setSelected((cur) => { const nx = new Set(cur); ids.forEach((i) => (e.target.checked ? nx.add(i) : nx.delete(i))); return nx; })} /></th>
-          <th>ID</th><th>Module</th><th>Scenario</th><th>Type</th><th>Status</th><th>Actions</th>
+          <th>ID</th><th>Module</th><th>Scenario</th><th>Type</th><th>Status</th><th>Review</th><th>Court</th><th>Actions</th>
         </tr></thead>
         <tbody>
           {pg.items.map((r) => {
@@ -91,7 +100,10 @@ function FileView({ ws, fileId }: { ws: string; fileId: string }) {
               <tr key={id}>
                 <td><input type="checkbox" aria-label={`Select ${tcCodeOf(r)}`} checked={selected.has(id)} onChange={(e) => setSelected((cur) => { const nx = new Set(cur); if (e.target.checked) nx.add(id); else nx.delete(id); return nx; })} /></td>
                 <td>{r.code ? s(r.code) : 'pending'}</td><td>{s(r.module)}</td><td>{s(r.scenario)}</td><td>{s(r.type_test)}</td><td>{s(r.status)}</td>
+                <td data-testid="review-state" title={reviewTip(reviews.get(id))}>{STATE_LABEL[(reviews.get(id) ?? deriveReview([])).state]}</td>
+                <td data-testid="court">{COURT_LABEL[(reviews.get(id) ?? deriveReview([])).court]}</td>
                 <td>
+                  {c.can('testcase_approve') ? <button type="button" onClick={() => setMode({ kind: 'review', ids: [id] })}>Review</button> : null}
                   <button type="button" onClick={() => setMode({ kind: 'detail', id })}>View</button>
                   {c.can('testcase_update') ? <button type="button" onClick={() => setMode({ kind: 'run', id })}>Run</button> : null}
                   {c.can('testcase_update') ? <button type="button" onClick={() => setMode({ kind: 'form', id })}>Edit</button> : null}
@@ -116,6 +128,8 @@ function FileView({ ws, fileId }: { ws: string; fileId: string }) {
         onSave={(f) => run(async () => { await saveTestcase(app.ctx!, fileId, f, mode.id ?? undefined); setMode({ kind: 'none' }); })} /> : null}
       {mode.kind === 'run' ? <RunView row={(all ?? []).find((r) => r.id === mode.id)} onCancel={() => setMode({ kind: 'none' })}
         onSave={(r) => run(async () => { await executeTestcase(app.ctx!, mode.id, r); setMode({ kind: 'none' }); })} /> : null}
+      {mode.kind === 'review' ? <ReviewForm count={mode.ids.length} onCancel={() => setMode({ kind: 'none' })}
+        onSave={(d) => run(async () => { await reviewTestcase(app.ctx!, mode.ids, d); setMode({ kind: 'none' }); setSelected(new Set()); })} /> : null}
       {mode.kind === 'detail' ? <DetailView row={(all ?? []).find((r) => r.id === mode.id)} onClose={() => setMode({ kind: 'none' })} /> : null}
     </section>
   );
@@ -155,6 +169,31 @@ function RunView({ row, onSave, onCancel }: { row?: Row; onSave: (r: { status: s
       <label>Evidence <input value={r.evidence} onChange={(e) => setR({ ...r, evidence: e.target.value })} /></label>
       <label>Status <select value={r.status} onChange={(e) => setR({ ...r, status: e.target.value })}>{TC_STATUSES.map((t) => <option key={t}>{t}</option>)}</select></label>
       <button type="submit">Save result</button> <button type="button" onClick={onCancel}>Cancel</button>
+    </form>
+  );
+}
+
+function reviewTip(v?: ReviewView): string {
+  const r = v?.lastReview;
+  if (!r) return '';
+  const why = RETURN_REASONS.find((x) => x.code === r.reason)?.label;
+  return `${r.decision} oleh ${r.email} · ${eventTime(r)}${why ? ` · ${why}` : ''}${r.note ? ` · ${r.note}` : ''}`;
+}
+
+// One form for approve, return to vendor and reject; a reason code is required for the last two.
+function ReviewForm({ count, onSave, onCancel }: { count: number; onSave: (d: { decision: Decision; reason?: string; note?: string }) => void; onCancel: () => void }) {
+  const [d, setD] = useState<{ decision: Decision; reason: string; note: string }>({ decision: 'returned', reason: RETURN_REASONS[0].code, note: '' });
+  return (
+    <form aria-label="Review" onSubmit={(e) => { e.preventDefault(); onSave(d); }}>
+      <p>Review {count} test case</p>
+      <label>Keputusan <select value={d.decision} onChange={(e) => setD({ ...d, decision: e.target.value as Decision })}>
+        <option value="approved">Approve</option><option value="returned">Kembalikan ke vendor</option><option value="rejected">Reject</option>
+      </select></label>
+      {d.decision !== 'approved' ? <label>Alasan <select value={d.reason} onChange={(e) => setD({ ...d, reason: e.target.value })}>
+        {RETURN_REASONS.map((r) => <option key={r.code} value={r.code}>{r.label}</option>)}
+      </select></label> : null}
+      <label>Catatan <textarea value={d.note} onChange={(e) => setD({ ...d, note: e.target.value })} /></label>
+      <button type="submit">Simpan</button> <button type="button" onClick={onCancel}>Batal</button>
     </form>
   );
 }
