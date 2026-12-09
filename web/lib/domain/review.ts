@@ -56,8 +56,10 @@ export function deriveReview(events: TcEvent[]): ReviewView {
   // A run after the last review is a resubmission: the old decision no longer judges the current evidence.
   const runAfterReview = lastRun && (!lastReview || t(lastRun) > t(lastReview));
 
-  if (!lastReview) {
+  if (runAfterReview || !lastReview) {
     if (!lastRun || lastRun.status === 'Open') return { state: 'not_run', court: 'vendor', lastRun, lastReview, since: null };
+  }
+  if (!lastReview) {
     return { state: 'awaiting_review', court: 'internal', lastRun, lastReview, since: t(lastRun) };
   }
   if (runAfterReview) return { state: 'resubmitted', court: 'internal', lastRun, lastReview, since: t(lastRun) };

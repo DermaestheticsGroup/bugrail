@@ -28,6 +28,11 @@ describe('deriveReview', () => {
     expect(deriveReview([ev('1', '2026-12-01T00:00:00Z', { status: 'Passed' }), a]).state).toBe('approved');
     expect(deriveReview([ev('1', '2026-12-01T00:00:00Z', { status: 'Passed' }), a, ev('3', '2026-12-04T00:00:00Z', { status: 'Failed' })]).state).toBe('resubmitted');
   });
+  test('resetting to Open after a review sends the case back to the vendor, not to review', () => {
+    const a = ev('2', '2026-12-02T00:00:00Z', { kind: 'review', decision: 'approved' });
+    const reset = ev('3', '2026-12-03T00:00:00Z', { status: 'Open' });
+    expect(deriveReview([ev('1', '2026-12-01T00:00:00Z', { status: 'Passed' }), a, reset])).toMatchObject({ state: 'not_run', court: 'vendor' });
+  });
   test('server_at wins over the device clock', () => {
     const run = ev('1', '2030-01-01T00:00:00Z', { status: 'Passed', server_at: '2026-12-01T00:00:00Z' });
     const rev = ev('2', '2026-12-02T00:00:00Z', { kind: 'review', decision: 'approved' });
@@ -93,5 +98,13 @@ describe('sync: tc_events', () => {
   test('a vendor cannot review, and cannot see another workspace\'s test case', async () => {
     const r = await push(db, USERS.vendor, [{ tbl: 'tc_events', row: run('e1', USERS.vendor.email) }]);
     expect(r.rejected[0].reason).toBe('test case not visible');
+    await push(db, USERS.admin, [
+      { tbl: 'files', row: { id: 'fv', name: 'fv', workspace_id: 'ws-v', hlc: h(2) } },
+      { tbl: 'testcases', row: { id: 'tv', file_id: 'fv', module: 'M', status: 'Open', hlc: h(2), status_hlc: h(2) } },
+    ]);
+    const own = await push(db, USERS.vendor, [{ tbl: 'tc_events', row: run('e2', USERS.vendor.email, { testcase_id: 'tv' }) }]);
+    expect(own.accepted).toEqual(['e2']);
+    const rv = await push(db, USERS.vendor, [{ tbl: 'tc_events', row: run('e3', USERS.vendor.email, { testcase_id: 'tv', kind: 'review', decision: 'approved' }) }]);
+    expect(rv.rejected[0].reason).toBe('not allowed: testcase_approve');
   });
 });
