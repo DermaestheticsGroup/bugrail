@@ -36,7 +36,7 @@ Slice = which Phase 6 PR delivers it. Status in this file is the AUTHOR's claim;
 | B7 | Import / export / template / print | 6d | partial (Chrome): Excel and CSV export only. Bug import, bug template and the single-bug print layout are NOT ported | |
 | **Read-only screens** | | | | |
 | R1 | Dashboard (`dashboard.js`) | 6c | yes (Chrome); module and tester filters only, SVG charts, PDF export is browser print | |
-| R2 | Summary (`summary.js`) | 6c | yes (Chrome); analysis text and filters, no Excel export yet (6d) | |
+| R2 | Summary (`summary.js`) | 6c | yes (Chrome); analysis text and filters, no Excel export yet (6d); review queue per court, open return reasons, QA throughput per WIB day and per-court SLA (WIB working days, internal 2 / vendor 3): unit tests only | |
 | R3 | Report Go-Live with export (`report.js`) | 6c | yes (Chrome) for verdict, reasons, per-module table, must-fix, reopen, speed; expected scope (`scope_items`): in-scope modules with no tests give verdict INCOMPLETE and coverage areas no test mentions are listed (keyword match, unit tests only); export is browser print, no dedicated PDF layout | |
 | R4 | Notifications bell (`notifications.js`, `NotifCalc`) | 6c | yes (Chrome); reminders, assignment, deep link, badge clears; status texts show codes not names | |
 | R5 | Activity log (`activitylog.js`) | 6c | yes (Chrome); admin only by role matrix | |
