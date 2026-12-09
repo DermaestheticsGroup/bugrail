@@ -1,4 +1,5 @@
 // Ported from qa-app/js/report.js (ReportCalc only; rendering stays in the UI layer).
+import { key } from './scope';
 // Bug statuses are codes (CLOSED, REJECTED, REOPENED, RETEST); test case statuses keep their names.
 // Rows come from the DB layer as loose records until Phase 3 types them.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -26,8 +27,12 @@ export const ReportCalc = {
      EMPTY      — no test case in scope at all (never shown as NO GO)
      INCOMPLETE — some module in scope has no test case; `provisional` = worst rated module
      GO / CONDITIONAL / NO_GO. Totals are kept for cards and summary text. */
-  goLive(tcs: Tc[], bugs: Bug[]){
-    const names = [...new Set([...tcs, ...bugs].map(x => this.moduleOf(x)))];
+  // `expected`: modules in the file's scope (scope_items). One with no test case or bug yet is still listed, UNRATED,
+  // so a feature nobody wrote tests for makes the verdict INCOMPLETE instead of being invisible.
+  goLive(tcs: Tc[], bugs: Bug[], expected: string[] = []){
+    const seen = [...new Set([...tcs, ...bugs].map(x => this.moduleOf(x)))];
+    const lower = new Set(seen.map(key));
+    const names = [...seen, ...expected.filter(m => key(m) && !lower.has(key(m)))];
     const modules = names.map(m => ({ module: m, ...this.evaluate(tcs.filter(t => this.moduleOf(t) === m), bugs.filter(b => this.moduleOf(b) === m)) }))
       .sort((a, b) => this.RISK[a.verdict] - this.RISK[b.verdict] || (a.passRate ?? -1) - (b.passRate ?? -1) || a.module.localeCompare(b.module));
     const rated = modules.filter(m => m.verdict !== 'UNRATED');
