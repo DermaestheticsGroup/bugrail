@@ -9,6 +9,8 @@ import {
 import { can } from '@/lib/domain/auth';
 import { computeBugResolutionStats } from '@/lib/domain/status';
 import { ReportCalc } from '@/lib/domain/report';
+import { dailyStats, queueStats, sumDays, wibDay } from '@/lib/domain/metrics';
+import { RETURN_REASONS, type TcEvent } from '@/lib/domain/review';
 import { useApp } from './app-provider';
 import { useLive } from './use-live';
 
@@ -132,6 +134,7 @@ export function Summary({ ws }: { ws: string }) {
     <section>
       <Filters f={f} setF={setF} dom={dom} withFile />
       <Rollup tcs={tcs} bugs={bugs} />
+      <ReviewThroughput ws={ws} tcIds={filterTcs(dom.tcs, { ...f, dateFrom: '', dateTo: '' }).map((t) => String(t.id))} from={f.dateFrom} to={f.dateTo} />
       {perFile.length ? <div data-testid="bug-per-file"><h3>Bug per File</h3><Bars rows={perFile.map((r) => ({ label: r.name, value: r.count }))} color={COLORS.failed} /></div> : null}
       <h3>Analisa</h3>
       <ul data-testid="findings">{a.findings.map((x, i) => <li key={i}>{x}</li>)}</ul>
@@ -139,6 +142,37 @@ export function Summary({ ws }: { ws: string }) {
       <ul data-testid="recommendations">{a.recommendations.map((x, i) => <li key={i}>{x}</li>)}</ul>
       <button type="button" onClick={() => window.print()}>Print / Save as PDF</button>
     </section>
+  );
+}
+
+/* Validation throughput from tc_events only (lib/domain/metrics.ts): per WIB day, distinct test cases submitted by the
+   vendor and decided by internal QA, plus whose court every case is in now. Without a date range it shows the last 14 days. */
+function ReviewThroughput({ ws, tcIds, from, to }: { ws: string; tcIds: string[]; from: string; to: string }) {
+  const s = scope(ws);
+  const rows = useLive(`SELECT * FROM tc_events WHERE testcase_id IN (SELECT id FROM testcases WHERE deleted_at IS NULL AND (${s.sql}))`, s.params);
+  const today = wibDay(new Date().toISOString());
+  const end = to || today;
+  const start = from || new Date(Date.parse(`${end}T00:00:00Z`) - 13 * 864e5).toISOString().slice(0, 10);
+  const { days, q } = useMemo(() => {
+    const ids = new Set(tcIds);
+    const ev = ((rows ?? []) as unknown as TcEvent[]).filter((e) => ids.has(e.testcase_id));
+    return { days: dailyStats(ev, start, end), q: queueStats(tcIds, ev) };
+  }, [rows, tcIds, start, end]);
+  if (!rows) return null;
+  const t = sumDays(days);
+  const n = days.length || 1;
+  return (
+    <div data-testid="review-throughput">
+      <h3>Validasi QA ({start} s/d {end}, WIB)</h3>
+      <p data-testid="review-avg">Rata-rata per hari: {(t.approved / n).toFixed(1)} approved, {(t.returned / n).toFixed(1)} dikembalikan, {(t.submitted / n).toFixed(1)} dikirim vendor</p>
+      <p data-testid="review-queue">Bola di vendor: {q.vendor} · di Internal QA: {q.internal} · selesai: {q.done} (dari {q.total})</p>
+      {Object.keys(q.reasons).length ? <p>Alasan dikembalikan (masih terbuka): {Object.entries(q.reasons).map(([k, v]) => `${RETURN_REASONS.find((r) => r.code === k)?.label ?? k} (${v})`).join(', ')}</p> : null}
+      <table data-testid="review-days">
+        <thead><tr><th>Tanggal</th><th>Dikirim vendor</th><th>Approved</th><th>Dikembalikan</th><th>Rejected</th></tr></thead>
+        <tbody>{days.map((d) => <tr key={d.day}><td>{d.day}{d.migrated ? ' *' : ''}</td><td>{d.submitted}</td><td>{d.approved}</td><td>{d.returned}</td><td>{d.rejected}</td></tr>)}</tbody>
+      </table>
+      {days.some((d) => d.migrated) ? <small>* sebagian data hari ini hasil migrasi dari sistem lama (perkiraan).</small> : null}
+    </div>
   );
 }
 
