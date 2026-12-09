@@ -11,6 +11,8 @@ import { computeBugResolutionStats } from '@/lib/domain/status';
 import { ReportCalc } from '@/lib/domain/report';
 import { dailyStats, queueStats, sumDays, wibDay } from '@/lib/domain/metrics';
 import { RETURN_REASONS, type TcEvent } from '@/lib/domain/review';
+import { coverageGaps, parseAreas, type ScopeItem } from '@/lib/domain/scope';
+import { newId, upsertRow } from '@/lib/client/repo';
 import { useApp } from './app-provider';
 import { useLive } from './use-live';
 
@@ -176,18 +178,50 @@ function ReviewThroughput({ ws, tcIds, from, to }: { ws: string; tcIds: string[]
   );
 }
 
+// Expected modules and coverage areas for one test file. Kept by PM/BA or internal QA; the vendor is measured against it.
+function ScopeEditor({ fileId, rows }: { fileId: string; rows: Rec[] }) {
+  const app = useApp();
+  const role = app.config!.me.role;
+  const perms = app.config!.rolePermissions;
+  const [m, setM] = useState('');
+  const [areas, setAreas] = useState('');
+  const [err, setErr] = useState<string | null>(null);
+  if (!can({ role }, 'report', perms) && !can({ role }, 'testcase_approve', perms)) return null;
+  const save = async (id: string | null, patch: Rec) => {
+    setErr(null);
+    try { await upsertRow(app.ctx!, 'scope_items', id ?? newId('scope'), { file_id: fileId, ...patch }); } catch (e) { setErr((e as Error).message); }
+  };
+  return (
+    <details data-testid="scope-editor">
+      <summary>Scope yang diharapkan ({rows.length} module)</summary>
+      {err ? <p role="alert">{err}</p> : null}
+      <ul>{rows.map((r) => <li key={String(r.id)}>{String(r.module)}{r.areas ? ` — ${String(r.areas)}` : ''} <button type="button" onClick={() => void save(String(r.id), { deleted_at: new Date().toISOString() })}>Hapus</button></li>)}</ul>
+      <form onSubmit={(e) => { e.preventDefault(); if (m.trim()) void save(null, { module: m.trim(), areas: areas.trim() }).then(() => { setM(''); setAreas(''); }); }}>
+        <input aria-label="Scope module" placeholder="Module, mis. Campaign" value={m} onChange={(e) => setM(e.target.value)} />
+        <input aria-label="Scope areas" placeholder="Area wajib, pisah koma: validasi, kalkulasi harga, jurnal" value={areas} onChange={(e) => setAreas(e.target.value)} />
+        <button type="submit">Tambah</button>
+      </form>
+    </details>
+  );
+}
+
 const VERDICT: Record<string, string> = { GO: 'GO', CONDITIONAL: 'CONDITIONAL GO', NO_GO: 'NO GO', EMPTY: 'BELUM BISA DINILAI', INCOMPLETE: 'BELUM LENGKAP', UNRATED: 'BELUM DINILAI' };
 
 export function Report({ ws }: { ws: string }) {
   const dom = useDomain(ws);
   const [fileId, setFileId] = useState('');
   const [module, setModule] = useState('');
+  const sc = scope(ws);
+  const scopeRows = useLive(`SELECT * FROM scope_items WHERE deleted_at IS NULL AND (${sc.sql}) ORDER BY rowid`, sc.params);
   if (!dom) return <p>Loading…</p>;
   const opts = ReportCalc.scopeOptions(dom.tcs, dom.bugs, dom.files, { fileId, module });
   const inScope = (x: Rec) => (!fileId || x.fileId === fileId) && (!module || ReportCalc.moduleOf(x) === module);
   const tcs = dom.tcs.filter(inScope);
   const bugs = dom.bugs.filter(inScope);
-  const g = ReportCalc.goLive(tcs, bugs);
+  const expected: ScopeItem[] = (scopeRows ?? []).filter((r) => (!fileId || r.file_id === fileId) && (!module || r.module === module))
+    .map((r) => ({ module: String(r.module ?? ''), areas: parseAreas(r.areas) }));
+  const gaps = coverageGaps(expected, tcs);
+  const g = ReportCalc.goLive(tcs, bugs, expected.map((x) => x.module));
   const r = ReportCalc.reopenStats(bugs);
   const s = ReportCalc.speedStats(bugs);
   const biz = ReportCalc.businessSummary(g, r, s);
@@ -209,6 +243,10 @@ export function Report({ ws }: { ws: string }) {
       <p data-testid="verdict-text">{biz.verdictText}</p>
       {g.reason ? <p data-testid="reason">{g.reason}</p> : null}
       <p data-testid="pass-rate">Pass rate: {g.passRate === null ? '—' : `${g.passRate}%`} ({g.passed} / {g.executed} dieksekusi, {g.total} total)</p>
+      {gaps.length ? <div data-testid="scope-gaps"><h3>Cakupan belum lengkap</h3><ul>{gaps.map((x) => <li key={x.module}>
+        <strong>{x.module}</strong>: {x.noTests ? 'belum ada test case' : `belum ada test untuk ${x.missingAreas.join(', ')}`}
+      </li>)}</ul></div> : null}
+      {fileId ? <ScopeEditor fileId={fileId} rows={(scopeRows ?? []).filter((r) => r.file_id === fileId)} /> : null}
       {fix.items.length ? <div data-testid="must-fix"><h3>Harus selesai sebelum go-live</h3><ul>{fix.items.map((x, i) => <li key={i}>{x}</li>)}</ul>{fix.more ? <p>… dan {fix.more} lainnya</p> : null}</div> : null}
       <h3>Per module</h3>
       <table data-testid="module-table">

@@ -1,6 +1,6 @@
 export type SyncedTable =
   | 'files' | 'file_shares' | 'testcases' | 'bugs' | 'bug_events'
-  | 'bug_status_master' | 'custom_field_defs' | 'activity_log' | 'tc_events';
+  | 'bug_status_master' | 'custom_field_defs' | 'activity_log' | 'tc_events' | 'scope_items';
 export type TableKind = 'lww' | 'lww+status' | 'insert-only';
 
 export interface TableDef {
@@ -57,6 +57,11 @@ export const TABLES: Record<SyncedTable, TableDef> = {
   tc_events: {
     name: 'tc_events', kind: 'insert-only', statusCols: [],
     columns: ['id', 'testcase_id', 'kind', 'at', 'server_at', 'email', 'status', 'evidence', 'decision', 'reason', 'note', 'server_seq'],
+  },
+  // Expected modules and coverage areas per test file (lib/domain/scope.ts). areas is a comma-separated list.
+  scope_items: {
+    name: 'scope_items', kind: 'lww', statusCols: [],
+    columns: ['id', 'file_id', 'module', 'areas', 'hlc', 'deleted_at', 'updated_by', 'server_seq'],
   },
 };
 

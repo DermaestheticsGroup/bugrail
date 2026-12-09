@@ -76,6 +76,17 @@ CREATE INDEX IF NOT EXISTS tc_events_seq ON tc_events(server_seq);
 CREATE INDEX IF NOT EXISTS tc_events_tc ON tc_events(testcase_id);
 `;
 
+export const SCOPE_ITEMS_SQL = `
+-- Expected scope per test file: the modules (features) that must have test cases, and the coverage areas each must test
+-- (e.g. Promotion: validasi, kalkulasi harga, jurnal). Without it the go-live report only knows modules that already have tests.
+CREATE TABLE IF NOT EXISTS scope_items (
+  id TEXT PRIMARY KEY, file_id TEXT, module TEXT, areas TEXT,
+  hlc TEXT, deleted_at TEXT, updated_by TEXT, server_seq INTEGER
+);
+CREATE INDEX IF NOT EXISTS scope_items_seq ON scope_items(server_seq);
+CREATE INDEX IF NOT EXISTS scope_items_file ON scope_items(file_id);
+`;
+
 export const WORKSPACES_SQL = `
 -- Server-only. Admin-managed; delivery to browsers arrives with the client shell.
 CREATE TABLE IF NOT EXISTS workspaces (id TEXT PRIMARY KEY, name TEXT, created_at TEXT);
@@ -98,8 +109,8 @@ CREATE TABLE IF NOT EXISTS rejected (row_id TEXT NOT NULL, tbl TEXT NOT NULL, re
 export type Migration = readonly [number, string, string];
 
 export const MIGRATIONS: Record<'server' | 'local', Migration[]> = {
-  server: [[1, '001_core.sql', CORE_SQL], [2, '002_server.sql', SERVER_SQL], [5, '005_workspaces.sql', WORKSPACES_SQL], [6, '006_tc_events.sql', TC_EVENTS_SQL]],
-  local: [[1, '001_core.sql', CORE_SQL], [3, '003_local.sql', LOCAL_SQL], [4, '004_local_rejected.sql', LOCAL_REJECTED_SQL], [6, '006_tc_events.sql', TC_EVENTS_SQL]],
+  server: [[1, '001_core.sql', CORE_SQL], [2, '002_server.sql', SERVER_SQL], [5, '005_workspaces.sql', WORKSPACES_SQL], [6, '006_tc_events.sql', TC_EVENTS_SQL], [7, '007_scope_items.sql', SCOPE_ITEMS_SQL]],
+  local: [[1, '001_core.sql', CORE_SQL], [3, '003_local.sql', LOCAL_SQL], [4, '004_local_rejected.sql', LOCAL_REJECTED_SQL], [6, '006_tc_events.sql', TC_EVENTS_SQL], [7, '007_scope_items.sql', SCOPE_ITEMS_SQL]],
 };
 
 // One version for both scopes, so a client and server compare like with like.

@@ -61,6 +61,7 @@ function visibilityFilter(tbl: SyncedTable, u: User): { sql: string; params: str
       };
     case 'activity_log': return { sql: `workspace_id IN (${inList(w.length)})`, params: w };
     case 'testcases': return { sql: `file_id IN (${vf.sql})`, params: vf.params };
+    case 'scope_items': return { sql: `file_id IN (${vf.sql})`, params: vf.params };
     case 'tc_events': return { sql: `testcase_id IN (SELECT id FROM testcases WHERE file_id IN (${vf.sql}))`, params: vf.params };
     default: return { sql: '0', params: [] };
   }
@@ -175,6 +176,13 @@ async function denyReason(tx: Tx, u: User, perms: RolePermissions | null, tbl: S
       if (!['bugreport_create', 'bugreport_update', 'bugreport_updateStatusPriority', 'bugreport_statusQA'].some(ok)) return 'not allowed to write bug events';
       const b = await tx.get('SELECT file_id FROM bugs WHERE id = ?', row.bug_id);
       return b && (await fileVisible(tx, u, b.file_id)) ? null : 'bug not visible';
+    }
+    case 'scope_items': {
+      // The expected scope is set by whoever owns the plan (PM/BA via report, or internal QA), never by the vendor being measured.
+      if (!ok('report') && !ok('testcase_approve')) return 'not allowed to set scope';
+      const existing = await tx.get('SELECT file_id FROM scope_items WHERE id = ?', row.id);
+      if (existing && existing.file_id !== row.file_id) return 'scope item cannot move files';
+      return (await fileVisible(tx, u, row.file_id)) ? null : 'file not visible';
     }
     case 'bug_status_master': return ok('master') ? null : 'not allowed: master';
     case 'custom_field_defs': return ok('settings') ? null : 'not allowed: settings';

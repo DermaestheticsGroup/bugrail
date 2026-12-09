@@ -31,7 +31,7 @@ describe('schema', () => {
 
   test('TABLES lists every synced table in the data model', () => {
     expect(new Set(SYNCED_TABLES)).toEqual(new Set([
-      'files', 'file_shares', 'testcases', 'bugs', 'bug_events', 'bug_status_master', 'custom_field_defs', 'activity_log', 'tc_events',
+      'files', 'file_shares', 'testcases', 'bugs', 'bug_events', 'bug_status_master', 'custom_field_defs', 'activity_log', 'tc_events', 'scope_items',
     ]));
     expect(TABLES.testcases.kind).toBe('lww+status');
     expect(TABLES.bugs.kind).toBe('lww+status');
@@ -44,7 +44,7 @@ describe('schema', () => {
       const db = await fresh();
       const v1 = await applyMigrations(db, scope);
       const v2 = await applyMigrations(db, scope);
-      expect(v1).toBe(6);
+      expect(v1).toBe(7);
       expect(v2).toBe(v1);
       const [meta, key] = scope === 'server' ? ['sync_meta', 'schema_version'] : ['meta', 'applied_version'];
       expect(Number((await db.get(`SELECT value FROM ${meta} WHERE key = '${key}'`)).value)).toBe(v1);
