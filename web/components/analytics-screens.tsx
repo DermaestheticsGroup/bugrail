@@ -134,7 +134,7 @@ export function Summary({ ws }: { ws: string }) {
     <section>
       <Filters f={f} setF={setF} dom={dom} withFile />
       <Rollup tcs={tcs} bugs={bugs} />
-      <ReviewThroughput ws={ws} tcIds={tcs.map((t) => String(t.id))} from={f.dateFrom} to={f.dateTo} />
+      <ReviewThroughput ws={ws} tcIds={filterTcs(dom.tcs, { ...f, dateFrom: '', dateTo: '' }).map((t) => String(t.id))} from={f.dateFrom} to={f.dateTo} />
       {perFile.length ? <div data-testid="bug-per-file"><h3>Bug per File</h3><Bars rows={perFile.map((r) => ({ label: r.name, value: r.count }))} color={COLORS.failed} /></div> : null}
       <h3>Analisa</h3>
       <ul data-testid="findings">{a.findings.map((x, i) => <li key={i}>{x}</li>)}</ul>
@@ -151,8 +151,8 @@ function ReviewThroughput({ ws, tcIds, from, to }: { ws: string; tcIds: string[]
   const s = scope(ws);
   const rows = useLive(`SELECT * FROM tc_events WHERE testcase_id IN (SELECT id FROM testcases WHERE deleted_at IS NULL AND (${s.sql}))`, s.params);
   const today = wibDay(new Date().toISOString());
-  const start = from || wibDay(new Date(Date.now() - 13 * 864e5).toISOString());
   const end = to || today;
+  const start = from || new Date(Date.parse(`${end}T00:00:00Z`) - 13 * 864e5).toISOString().slice(0, 10);
   const { days, q } = useMemo(() => {
     const ids = new Set(tcIds);
     const ev = ((rows ?? []) as unknown as TcEvent[]).filter((e) => ids.has(e.testcase_id));
