@@ -81,6 +81,7 @@ export async function saveTestcase(ctx: Ctx, fileId: string, f: TcForm, id?: str
 export async function executeTestcase(ctx: Ctx, id: string, r: { status: string; actual_result: string; evidence: string }): Promise<void> {
   const cur = (await ctx.db.get('SELECT code, status, file_id FROM testcases WHERE id = ?', id)) as Row | undefined;
   if (!cur) throw new Error('No such test case');
+  if (r.status !== 'Open' && !r.evidence.trim()) throw new Error('Evidence wajib diisi untuk status selain Open.');
   await upsertRow(ctx, 'testcases', id, { status: r.status, actual_result: r.actual_result.trim(), evidence: r.evidence.trim(), execution_date: todayISO() });
   // Every run is kept: the row holds only the latest result, the event keeps the history the metrics count.
   await addTcEvent(ctx, id, 'run', { status: r.status, evidence: r.evidence.trim() });
@@ -105,6 +106,8 @@ export async function bulkTestcaseStatus(ctx: Ctx, ids: string[], status: string
   let n = 0;
   for (const id of ids) {
     const cur = (await ctx.db.get('SELECT status, evidence FROM testcases WHERE id = ? AND deleted_at IS NULL', id)) as Row | undefined;
+    // Same rule as the server: no evidence, the case can't leave Open. Skipped, not failed, like the old app.
+    if (cur && status !== 'Open' && !String(cur.evidence ?? '').trim()) continue;
     if (cur && cur.status !== status) {
       await upsertRow(ctx, 'testcases', id, { status });
       await addTcEvent(ctx, id, 'run', { status, evidence: cur.evidence ?? '' });

@@ -105,7 +105,10 @@ async function denyReason(tx: Tx, u: User, perms: RolePermissions | null, tbl: S
       const lastRun = deriveReview(prior).lastRun;
       const err = reviewError({ decision: String(row.decision), reason: row.reason as string, note: row.note as string }, !!lastRun && lastRun.status !== 'Open');
       if (err) return err;
-    } else if (!ok('testcase_update')) return 'not allowed: testcase_update';
+    } else {
+      if (!ok('testcase_update')) return 'not allowed: testcase_update';
+      if (row.status !== 'Open' && !String(row.evidence ?? '').trim()) return 'a non-Open status needs evidence';
+    }
     const tc = await tx.get('SELECT file_id FROM testcases WHERE id = ?', row.testcase_id);
     return tc && (await fileVisible(tx, u, tc.file_id)) ? null : 'test case not visible';
   }
@@ -134,12 +137,16 @@ async function denyReason(tx: Tx, u: User, perms: RolePermissions | null, tbl: S
     }
     case 'testcases': {
       if (typeof row.file_id !== 'string') return 'bad file_id';
-      const existing = await tx.get('SELECT file_id FROM testcases WHERE id = ?', row.id);
+      const existing = await tx.get('SELECT file_id, status, evidence FROM testcases WHERE id = ?', row.id);
       if (existing && !(await fileVisible(tx, u, existing.file_id))) return 'test case not visible';
       if (existing && existing.file_id !== row.file_id) return 'only admin can move a test case';
       if (!(await fileVisible(tx, u, row.file_id))) return 'file not visible';
       const need = !existing ? 'testcase_create' : row.deleted_at ? 'testcase_delete' : 'testcase_update';
-      return ok(need) ? null : `not allowed: ${need}`;
+      if (!ok(need)) return `not allowed: ${need}`;
+      // A result without evidence is not a result: same rule as the Run form, now also for imports and scripts.
+      const changesResult = !existing || row.status !== existing.status || String(row.evidence ?? '') !== String(existing.evidence ?? '');
+      if (!row.deleted_at && changesResult && row.status &&row.status !== 'Open' && !String(row.evidence ?? '').trim()) return 'a non-Open status needs evidence';
+      return null;
     }
     case 'bugs': {
       if (typeof row.file_id !== 'string') return 'bad file_id';

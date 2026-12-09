@@ -43,7 +43,9 @@ export const PERMISSION_KEYS: { key: string; label: string }[] = [
 export const DEFAULT_ROLE_PERMISSIONS: RolePermissions = {
   pm_ba: { dashboard: true, summary: true, report: true, bugreport_read: true, bugreport_updateStatusPriority: true },
   qa_internal: { testcase_create: true, testcase_read: true, testcase_update: true, testcase_approve: true, testcase_fileShare: true, bugreport_fileCreate: true, bugreport_create: true, bugreport_read: true, bugreport_update: true, bugreport_statusQA: true },
-  qa_vendor: { testcase_create: true, testcase_read: true, testcase_update: true, bugreport_read: true, bugreport_update: true, bugreport_board: true, bugreport_statusQA: true },
+  // The vendor writes and runs tests and fixes bugs; verifying a fix (moving a bug out of Retest) is internal QA's call,
+  // so the seed no longer grants bugreport_statusQA. Reviews (testcase_approve) are never a vendor permission.
+  qa_vendor: { testcase_create: true, testcase_read: true, testcase_update: true, bugreport_read: true, bugreport_update: true, bugreport_board: true },
   user_umum: { testcase_read: true, bugreport_read: true }
 };
 
