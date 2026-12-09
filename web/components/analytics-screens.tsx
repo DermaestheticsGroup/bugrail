@@ -11,7 +11,7 @@ import { computeBugResolutionStats } from '@/lib/domain/status';
 import { ReportCalc } from '@/lib/domain/report';
 import { dailyStats, queueStats, sumDays, wibDay } from '@/lib/domain/metrics';
 import { RETURN_REASONS, type TcEvent } from '@/lib/domain/review';
-import { coverageGaps, parseAreas, type ScopeItem } from '@/lib/domain/scope';
+import { coverageGaps, key as scopeKey, parseAreas, type ScopeItem } from '@/lib/domain/scope';
 import { newId, upsertRow } from '@/lib/client/repo';
 import { useApp } from './app-provider';
 import { useLive } from './use-live';
@@ -218,7 +218,7 @@ export function Report({ ws }: { ws: string }) {
   const inScope = (x: Rec) => (!fileId || x.fileId === fileId) && (!module || ReportCalc.moduleOf(x) === module);
   const tcs = dom.tcs.filter(inScope);
   const bugs = dom.bugs.filter(inScope);
-  const expected: ScopeItem[] = (scopeRows ?? []).filter((r) => (!fileId || r.file_id === fileId) && (!module || r.module === module))
+  const expected: ScopeItem[] = (scopeRows ?? []).filter((r) => (!fileId || r.file_id === fileId) && (!module || scopeKey(r.module) === scopeKey(module)))
     .map((r) => ({ module: String(r.module ?? ''), areas: parseAreas(r.areas) }));
   const gaps = coverageGaps(expected, tcs);
   const g = ReportCalc.goLive(tcs, bugs, expected.map((x) => x.module));

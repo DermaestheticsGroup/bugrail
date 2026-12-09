@@ -8,7 +8,7 @@ export interface ScopeGap { module: string; noTests: boolean; missingAreas: stri
 
 type Tc = { module?: string; scenario?: string; testCase?: string; test_case?: string; steps?: string; expectedResult?: string; expected_result?: string };
 
-const key = (s: unknown) => String(s ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
+export const key = (s: unknown) => String(s ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
 export const parseAreas = (s: unknown): string[] => String(s ?? '').split(',').map((a) => a.trim()).filter(Boolean);
 
 export function coverageGaps(scope: ScopeItem[], tcs: Tc[]): ScopeGap[] {

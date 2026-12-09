@@ -1,4 +1,5 @@
 // Ported from qa-app/js/report.js (ReportCalc only; rendering stays in the UI layer).
+import { key } from './scope';
 // Bug statuses are codes (CLOSED, REJECTED, REOPENED, RETEST); test case statuses keep their names.
 // Rows come from the DB layer as loose records until Phase 3 types them.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -30,8 +31,8 @@ export const ReportCalc = {
   // so a feature nobody wrote tests for makes the verdict INCOMPLETE instead of being invisible.
   goLive(tcs: Tc[], bugs: Bug[], expected: string[] = []){
     const seen = [...new Set([...tcs, ...bugs].map(x => this.moduleOf(x)))];
-    const lower = new Set(seen.map(m => m.toLowerCase()));
-    const names = [...seen, ...expected.filter(m => m && !lower.has(m.toLowerCase()))];
+    const lower = new Set(seen.map(key));
+    const names = [...seen, ...expected.filter(m => key(m) && !lower.has(key(m)))];
     const modules = names.map(m => ({ module: m, ...this.evaluate(tcs.filter(t => this.moduleOf(t) === m), bugs.filter(b => this.moduleOf(b) === m)) }))
       .sort((a, b) => this.RISK[a.verdict] - this.RISK[b.verdict] || (a.passRate ?? -1) - (b.passRate ?? -1) || a.module.localeCompare(b.module));
     const rated = modules.filter(m => m.verdict !== 'UNRATED');

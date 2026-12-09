@@ -31,6 +31,13 @@ describe('goLive with expected modules', () => {
     expect(g.verdict).toBe('INCOMPLETE');
     expect(g.modules.map((m: { module: string }) => m.module).sort()).toEqual(['Campaign', 'Promotion']);
   });
+  test('a module with stray whitespace still matches its scope entry', () => {
+    const tcs = [{ module: 'Promotion ', status: 'Passed' }];
+    expect(coverageGaps([{ module: 'Promotion', areas: [] }], tcs)).toEqual([]);
+    const g = ReportCalc.goLive(tcs as never, [], ['Promotion']);
+    expect(g.verdict).toBe('GO');
+    expect(g.modules).toHaveLength(1);
+  });
 });
 
 describe('sync: scope_items', () => {
