@@ -33,7 +33,7 @@ Slice = which Phase 6 PR delivers it. Status in this file is the AUTHOR's claim;
 | B4 | Detail with timeline, comments, assignments, reopen count | 6b | yes (Chrome) | |
 | B5 | Bulk delete, bulk status update | 6b | yes (Chrome), admin | |
 | B6 | AI analyze a failed test case (online only) | 6b | button and graceful failure without a key: yes (Chrome); a real Gemini answer: not tested | |
-| B7 | Import / export / template / print | 6d | partial (Chrome): Excel and CSV export only. Bug import, bug template and the single-bug print layout are NOT ported | |
+| B7 | Import / export / template / print | 6d | partial (Chrome): Excel and CSV export only. Bug import and template: unit tests; single-bug print: built, not checked on paper | |
 | **Read-only screens** | | | | |
 | R1 | Dashboard (`dashboard.js`) | 6c | yes (Chrome); module and tester filters only, SVG charts, PDF export is browser print | |
 | R2 | Summary (`summary.js`) | 6c | yes (Chrome); analysis text and filters, no Excel export yet (6d); review queue per court, open return reasons, QA throughput per WIB day and per-court SLA (WIB working days, internal 2 / vendor 3): unit tests only | |
@@ -53,3 +53,18 @@ Slice = which Phase 6 PR delivers it. Status in this file is the AUTHOR's claim;
 | O2 | A write the server refuses shows up for the user (rejected writes UI) | 6a | yes (Chrome) | |
 | O3 | Clock more than 5 minutes off blocks writes with a banner | 5 | unit only | |
 | O4 | Revoked access removes the data from the device on next pull | 1 | tests | |
+
+**Ported on 2026-12-22 (ADR-007, ADR-008).** "Chrome" = `web/scripts/legacy-port-e2e.cjs` on a copy of the real data. Lines above that mention missing dark styles, missing Summary export or status codes in notifications are older than this section.
+
+| # | Feature | Built | QA tick |
+|---|---------|-------|---------|
+| L1 | Approval of test results, history, "Bola di", on/off per workspace | yes (Chrome); switch: unit tests | |
+| L2 | Severity and priority levels with SLA, due date, overdue mark | yes (Chrome for the suggested date); rest: unit tests | |
+| L3 | Evidence required to close or retest; close permission | yes (Chrome); permission: unit tests | |
+| L4 | Closing the last open bug passes the linked test case | yes (Chrome) | |
+| L5 | Custom roles: add, rename, delete | unit tests; screen opened only | |
+| L6 | Report QA per day, with Excel export | yes (Chrome) for counts; Excel not opened | |
+| L7 | Report: Go-Live and QA tabs | screen opened on real data; numbers by unit tests | |
+| L8 | Move a file to another workspace | unit tests | |
+| L9 | Notification bell position follows the user | unit tests | |
+| L10 | Dermaesthetics design, light and dark, on all 16 screens | screenshots reviewed on real data for the main ones | |

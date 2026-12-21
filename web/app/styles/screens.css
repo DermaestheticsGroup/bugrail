@@ -9,6 +9,7 @@
 .br-app .danger { color: var(--rw-err); }
 .br-app a.btn { height: 30px; padding: 0 10px; border-radius: var(--dim-radius-full); border: 1px solid var(--rw-border); background: var(--rw-surface2); color: var(--rw-ink); font: 500 13px/1 Inter, sans-serif; display: inline-flex; align-items: center; text-decoration: none; }
 .br-app a.btn:hover { background: var(--rw-border); }
+.br-app a.btn[aria-current='page'] { background: var(--rw-soft); border-color: transparent; color: var(--rw-accent-ink); font-weight: 600; }
 
 /* Badges */
 .br-app .ds-status-badge { font-size: 12px; font-weight: 500; line-height: 1.2; }
@@ -21,6 +22,7 @@
 [data-theme='dark'] .br-app :is(.ds-status-badge--indigo, .ds-status-badge--indigoBordered) { background: #18263f; color: #a5c5ff; border-color: #2b4470; }
 
 .br-app .bl-avatar { width: 28px; height: 28px; flex: none; font-size: 11px; font-weight: 600; background: var(--color-primary-dark); }
+.br-app .bl-avatar, .br-app .bl-avatar * { color: #fff; }
 .br-app .bl-loading { padding: 48px 0; }
 .br-app .ds-loading__message { color: var(--rw-muted); }
 
@@ -59,7 +61,9 @@
 
 /* Cards and numbers */
 .bl-card { border: 1px solid var(--rw-border); border-radius: var(--dim-radius12); background: var(--rw-surface); padding: 16px; min-width: 0; }
-.br-app .bl-card > :is(h2, h3):first-child { margin-top: 0; }
+.br-app .bl-card > :is(h2, h3, .bl-section-head):first-child, .br-app .bl-card > .bl-section-head:first-child > h3, .br-app .bl-card > section:first-child > h3:first-child { margin-top: 0; }
+.br-app .bl-section-head h3 { margin: 0; }
+.bl-card + :is(.bl-card, .bl-grid, .bl-grid-2) { margin-top: 16px; }
 .bl-grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); margin: 0 0 16px; }
 .bl-grid-2 { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); margin: 0 0 16px; }
 .bl-stat { display: flex; flex-direction: column; gap: 4px; padding: 14px 16px; border: 1px solid var(--rw-border); border-radius: var(--dim-radius12); background: var(--rw-surface); }
@@ -97,12 +101,14 @@ section > .bl-section-head:first-child, .bl-block > .bl-section-head:first-child
 .br-app .bl-crumb strong { font: 600 16px Poppins, sans-serif; color: var(--rw-ink); }
 [data-testid='bulk-bar'] { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 14px; margin: 0 0 12px; border-radius: var(--dim-radius12); background: var(--rw-soft); color: var(--rw-accent-ink); font-weight: 500; }
 .bl-scroll { overflow-x: auto; margin: 0 0 12px; border: 1px solid var(--rw-border); border-radius: var(--dim-radius12); }
-.br-app .bl-scroll > table { border: 0; margin: 0; border-radius: 0; }
+.br-app .bl-scroll > table { display: table; width: 100%; overflow: visible; border: 0; margin: 0; border-radius: 0; }
 .br-app :is(td, th).num { text-align: right; font-variant-numeric: tabular-nums; }
 .br-app td.clip { max-width: 340px; min-width: 180px; overflow-wrap: anywhere; }
 .br-app th button.sort { height: auto; padding: 0; border: 0; background: none; font: inherit; color: inherit; border-radius: 0; }
 .br-app th button.sort:hover:not(:disabled) { background: none; color: var(--rw-ink); }
-.bl-row-actions { display: flex; gap: 4px; flex-wrap: nowrap; }
+/* The table scrolls sideways; its actions stay in reach. */
+.br-app .bl-scroll td:has(> .bl-row-actions) { position: sticky; right: 0; background: var(--rw-surface); box-shadow: -8px 0 8px -8px rgb(0 0 0 / 0.18); }
+.bl-row-actions { display: flex; gap: 4px; flex-wrap: wrap; width: max-content; max-width: 214px; }
 .br-app .bl-row-actions button + button { margin: 0; }
 .bl-pager { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--rw-muted); }
 .bl-pager > [data-testid='page-info'] { margin-right: auto; }

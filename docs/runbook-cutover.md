@@ -2,7 +2,16 @@
 
 For the person doing the cutover. Spec: `docs/superpowers/specs/2026-10-13-bugrail-local-first-design.md` (Operations, Cutover). Decision record: `docs/adr/ADR-005-cutover-and-operations.md`.
 
-Do not start before gate G6 (`docs/parity-checklist.md`, ticked by a QA lead) and gate G4 on a real production dump. Neither has been done as of this writing: G4 was only rehearsed on synthetic data.
+Do not start before gate G6 (`docs/parity-checklist.md`, ticked by a QA lead) and gate G4 on a real production dump. G4 passed on a real dump on 2026-12-22 (ADR-007); repeat it on the final dump. G6 is open.
+
+## Rehearse the migration locally
+
+Read-only on the server. Everything lands in `data/`, which is gitignored and holds real user records: do not share it. From `web/`, with the VPN on:
+
+1. `bun --env-file=<file with SSH_COMMAND, SSH_PASSWORD> scripts/extract-mongo.ts --check`, then again without `--check`. Add `--restore mongodb://127.0.0.1:27018/bugrail_legacy` to load it into a local `mongod`.
+2. `bun scripts/migrate-kv-to-turso.ts --from-json ../data/mongo/kv.json --notif-seen ../data/mongo/notif_seen.ndjson --db ../data/bugrail.db`. The target must not exist yet.
+3. `bun scripts/verify-migration.ts --from-json ../data/mongo/kv.json --db ../data/bugrail.db` exits 0 when every field matches.
+4. To look at it, serve a **copy** of `data/bugrail.db` (`BUGRAIL_DB_PATH`). Browser check: `scripts/legacy-port-e2e.cjs`, which writes data.
 
 ## One-time VM setup
 
@@ -22,7 +31,7 @@ Do not start before gate G6 (`docs/parity-checklist.md`, ticked by a QA lead) an
 4. Disable the old auto-deploy first, so a push to `main` cannot restart the new unit against an unbuilt `.next`: `gh workflow disable deploy.yml` (or Actions > Deploy BugRail > Disable workflow). Confirm no deploy run is in progress (`gh run list --workflow deploy.yml --limit 3`).
 5. Replace the unit: `sudo cp deploy/bugrail.service /etc/systemd/system/ && sudo systemctl daemon-reload`. Create the data directory the migration needs (the service creates it only when it starts): `sudo install -d -o itdev1 -m 750 /var/lib/bugrail`.
 6. Update the checkout and build as `itdev1`: `cd /opt/qa-monitor && git fetch origin main && git reset --hard origin/main && cd web && bun install --frozen-lockfile && bun run build`.
-7. Migrate into an empty DB (read the printed report: counts, duplicate codes, files moved to Internal, users hashed):
+7. (Add `--notif-seen notif_seen.ndjson` to keep each user's bell position; afterwards run `scripts/verify-migration.ts`.) Migrate into an empty DB (read the printed report: counts, duplicate codes, files moved to Internal, users hashed):
    `cd /opt/qa-monitor/web && bun scripts/migrate-kv-to-turso.ts --from-json /path/kv.json --db /var/lib/bugrail/server.db --dry-run`
    then again without `--dry-run`. It refuses a non-empty target.
 8. `sudo systemctl enable --now bugrail && sudo systemctl enable --now bugrail-backup.timer`.

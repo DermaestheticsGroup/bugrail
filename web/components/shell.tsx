@@ -73,7 +73,7 @@ export default function Shell({ ws, slug, children }: { ws: string; slug: string
             {items.map((n, i) => (
               <Fragment key={n.slug}>
                 {groupOf(n.slug) !== groupOf(items[i - 1]?.slug ?? '') ? <div className="br-group">{groupOf(n.slug)}</div> : null}
-                <Link href={hrefFor(ws, n.slug)} aria-current={path === hrefFor(ws, n.slug) ? 'page' : undefined}><NavIcon slug={n.slug} />{n.title}</Link>
+                <Link href={hrefFor(ws, n.slug)} aria-current={path === hrefFor(ws, n.slug) || path.startsWith(`${hrefFor(ws, n.slug)}/`) ? 'page' : undefined}><NavIcon slug={n.slug} />{n.title}</Link>
               </Fragment>
             ))}
             <div className="br-group">Apps</div>

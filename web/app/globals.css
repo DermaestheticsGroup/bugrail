@@ -120,7 +120,7 @@
   .br-side nav a:hover { background: color-mix(in srgb, var(--rw-ink) 6%, transparent); }
   .br-side nav a[aria-current='page'] { background: var(--rw-soft); color: var(--rw-accent-ink); font-weight: 600; }
   .br-side nav a[aria-current='page'] svg { color: var(--rw-accent-ink); }
-  .br-foot { margin-top: auto; padding-top: 12px; display: flex; flex-direction: column; gap: 8px; }
+  .br-foot { margin-top: auto; position: sticky; bottom: -12px; padding: 12px 0; background: var(--rw-chrome); display: flex; flex-direction: column; gap: 8px; }
   .br-me { display: flex; align-items: center; gap: 10px; padding: 10px; border-radius: 12px; background: var(--rw-surface); border: 1px solid var(--rw-border); min-width: 0; }
   .br-avatar { width: 28px; height: 28px; flex: none; border-radius: 50%; background: #3538cd; color: #fff; display: grid; place-items: center; font-size: 11px; font-weight: 600; }
   .br-me span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: var(--rw-ink); font-weight: 500; }

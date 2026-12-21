@@ -345,7 +345,7 @@ function BugFormView({ ws, fileId, bugId, tcId, master, levels, existing, onSave
 
   const fail = (k: string) => (errors[k] ? <span role="alert" data-error={k}>{errors[k]}</span> : null);
   const field = (name: keyof BugForm, label: string, opts: { area?: boolean; req?: boolean; errKey?: string; full?: boolean; list?: string; max?: number } = {}) => (
-    <label className={opts.area || opts.full ? 'full' : undefined}>{label}{opts.req ? ' *' : ''}{opts.area
+    <label className={opts.area || opts.full ? 'full' : undefined}>{label}{opts.req ? ' *' : ''}{opts.area || String(f[name] ?? '').includes('\n') /* an <input> would drop the line breaks on save */
       ? <textarea aria-label={label} value={String(f[name] ?? '')} disabled={limited} onChange={(e) => set({ [name]: e.target.value } as Partial<BugForm>)} />
       : <input aria-label={label} list={opts.list} maxLength={opts.max} value={String(f[name] ?? '')} disabled={limited} onChange={(e) => set({ [name]: e.target.value } as Partial<BugForm>)} />}
       {fail(opts.errKey ?? String(name))}</label>
@@ -377,7 +377,7 @@ function BugFormView({ ws, fileId, bugId, tcId, master, levels, existing, onSave
         )}
         {tc && ['Failed', 'Blocked'].includes(s(tc.status)) && s(tc.actual_result).trim() && creating ? <div className="full"><button type="button" onClick={() => void analyze()} disabled={!app.sync.online}>{app.sync.online ? 'Analisa dengan AI' : 'Analisa AI perlu koneksi'}</button> {ai ? <small data-testid="ai-status">{ai}</small> : null}</div> : null}
         {field('module', 'Module', { req: true, list: 'bug-modules' })}<datalist id="bug-modules">{modules.map((m) => <option key={m} value={m} />)}</datalist>
-        {field('scenario', 'Scenario')}{field('preconditions', 'Pre-condition', { area: true })}{field('test_data', 'Test Data', { full: true })}
+        {field('scenario', 'Scenario')}{field('preconditions', 'Pre-condition', { area: true })}{field('test_data', 'Test Data', { area: true })}
         <h3>Laporan bug</h3>
         {field('title', 'Bug Title', { req: true, full: true, max: BUG_TITLE_MAX })}
         {similar.length ? <div className="full" data-testid="similar">{similar.map((b) => <p key={String(b.id)}>Bug serupa: <Link href={hrefFor(ws, `bugs/${encodeURIComponent(fileId)}/${encodeURIComponent(String(b.id))}`)} target="_blank">{bugCodeOf(b)}</Link> {s(b.title)}</p>)}</div> : null}

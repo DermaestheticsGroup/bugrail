@@ -196,7 +196,7 @@ function TcFormView({ row, modules, customFields, onSave, onCancel }: { row: Row
     if (a === 'extra') onCancel(); else if (a === 'confirm') ref.current?.requestSubmit();
   };
   const text = (k: keyof TcForm, label: string, area = false, required = false) => (
-    <label className={area ? 'full' : undefined}>{label}{required ? ' *' : ''}{area
+    <label className={area ? 'full' : undefined}>{label}{required ? ' *' : ''}{area || String(f[k] ?? '').includes('\n') /* an <input> would drop the line breaks on save */
       ? <textarea value={(f[k] as string) ?? ''} onChange={(e) => setF({ ...f, [k]: e.target.value })} />
       : <input value={(f[k] as string) ?? ''} required={required} onChange={(e) => setF({ ...f, [k]: e.target.value })} />}</label>
   );
@@ -301,7 +301,7 @@ function DetailView({ row, approval, view, events, fields, bugHref, onClose }: {
           <dl className="bl-props">
             <dt>Status</dt><dd><TcStatus status={s(row.status)} /></dd>
             {approval ? <><dt>Approval</dt><dd><ReviewPill v={view} /></dd><dt>Bola di</dt><dd>{COURT_LABEL[view.court]}</dd></> : null}
-            <dt>Dijalankan</dt><dd>{s(row.execution_date).slice(0, 10) || '-'}{view.lastRun ? <small> oleh {userName(view.lastRun.email)}</small> : null}</dd>
+            <dt>Dijalankan</dt><dd>{s(row.execution_date).slice(0, 10) || '-'}{view.lastRun?.email ? <small> oleh {userName(view.lastRun.email)}</small> : null}</dd>
             <dt>Type</dt><dd>{s(row.type_test) || '-'}</dd><dt>Role User</dt><dd>{s(row.role_user) || '-'}</dd><dt>Dibuat</dt><dd>{userName(row.created_by) || '-'}</dd>
             {fields.map((l) => <FieldRow key={l} l={l} v={custom[l]} />)}
           </dl>
