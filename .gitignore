@@ -51,3 +51,5 @@ server/test/
 
 # legacy MongoDB copies (real user data)
 /data/
+# Local experiments
+/spike/
