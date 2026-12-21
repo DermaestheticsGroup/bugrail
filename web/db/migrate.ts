@@ -11,12 +11,22 @@ async function refuseDuplicateEmails(tx: Pick<Db, 'get' | 'all'>): Promise<void>
   if (dups.length) throw new Error(`migration refused: duplicate user emails (case-insensitive): ${dups.map((d) => d.e).join(', ')}. Merge or rename them, then restart.`);
 }
 
+// SQLite has no ADD COLUMN IF NOT EXISTS, and every script runs on every start: skip a column that is already there.
+const ADD_COLUMN = /^ALTER TABLE (\w+) ADD COLUMN (\w+)[^;]*;$/gm;
+async function runScript(tx: Pick<Db, 'all' | 'exec'>, sql: string): Promise<void> {
+  const adds = [...sql.matchAll(ADD_COLUMN)];
+  await tx.exec(sql.replace(ADD_COLUMN, ''));
+  for (const [stmt, table, column] of adds) {
+    if (!(await tx.all(`PRAGMA table_info(${table})`)).some((c) => c.name === column)) await tx.exec(stmt);
+  }
+}
+
 export async function applyMigrations(db: Db, scope: 'server' | 'local'): Promise<number> {
   const [meta, key] = scope === 'server' ? ['sync_meta', 'schema_version'] : ['meta', 'applied_version'];
   // One transaction: a failed script rolls back with the version write, so a retry never sees half a schema.
   const run = db.transactionAsync(async (tx) => {
     if (scope === 'server') await refuseDuplicateEmails(tx);
-    for (const [, , sql] of MIGRATIONS[scope]) await tx.exec(sql);
+    for (const [, , sql] of MIGRATIONS[scope]) await runScript(tx, sql);
     await tx.run(`INSERT INTO ${meta} (key, value) VALUES ('${key}', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, SCHEMA_VERSION);
   });
   await run();

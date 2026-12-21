@@ -3,10 +3,12 @@ import { createHash, randomBytes } from 'node:crypto';
 import { TABLES, type SyncedTable } from '../../db/tables';
 import { DEFAULT_ROLES, DEFAULT_ROLE_PERMISSIONS } from '../domain/auth';
 import { DEFAULT_STATUS_MASTER } from '../domain/status';
+import { dedupeCodes } from '../domain/ids';
+import { DEFAULT_LEVELS, LEVEL_KINDS, levelId, levelName, type Level, type LevelKind } from '../domain/levels';
 import type { Db, Row, Tx } from '../db-types';
 
 export type Rec = Record<string, any>;
-export interface KvBlobs { qa_files?: Rec[]; qa_testcases?: Rec[]; qa_bugs?: Rec[]; qa_settings?: Rec; qa_activity_log?: Rec[]; [k: string]: unknown }
+export interface KvBlobs { qa_files?: Rec[]; qa_testcases?: Rec[]; qa_bugs?: Rec[]; qa_settings?: Rec; qa_activity_log?: Rec[]; notif_seen?: Rec[]; [k: string]: unknown }
 
 // Problems an operator must resolve (or explicitly accept) before the database is written.
 export const blockingProblems = (r: Report): string[] => r.skippedUsers.map((u) => `user would be skipped and lose access: ${u}`);
@@ -21,26 +23,32 @@ export function blobsFromJson(text: string): KvBlobs {
 }
 
 /* The old app kept only the latest run and the latest approval on the test case itself, so history before the
-   migration is one synthetic run (if the case was ever executed) and one review (if it was ever decided). Both are
+   migration is one synthetic run (if the case was ever executed) and one review per recorded decision. All are
    marked with a `migrated:` id so reports can label pre-cutover days as approximate. The original fields also stay in
    the row's `extra`, so the reverse export is unchanged. */
 export function legacyTcEvents(t: Rec): Row[] {
   const out: Row[] = [];
   const id = String(t.id);
-  const ranAt = str(t.lastRunAt) ?? (str(t.executionDate) ? `${t.executionDate}T00:00:00.000Z` : null);
+  const day = str(t.executionDate) || null;
+  const ranAt = str(t.lastRunAt) || (day && /^\d{4}-\d{2}-\d{2}$/.test(day) ? `${day}T00:00:00.000Z` : day);
   const status = t.status === 'Not Run' ? 'Open' : str(t.status);
   if (ranAt && status && status !== 'Open') {
     out.push({ id: `migrated:${id}:run`, testcase_id: id, kind: 'run', at: ranAt, server_at: ranAt, email: str(t.executedBy) ?? '', status, evidence: str(t.evidence) ?? '' });
   }
-  const a = isObj(t.approval) ? t.approval : null;
-  if (a && (a.result === 'approved' || a.result === 'rejected') && str(a.at)) {
+  // Earlier decisions first; the current one keeps the plain id.
+  const review = (a: unknown, eventId: string) => {
+    if (!isObj(a) || (a.result !== 'approved' && a.result !== 'rejected') || !str(a.at)) return;
     out.push({
-      id: `migrated:${id}:review`, testcase_id: id, kind: 'review', at: a.at, server_at: a.at, email: str(a.by) ?? '',
+      id: eventId, testcase_id: id, kind: 'review', at: a.at, server_at: a.at, email: str(a.by) ?? '',
       decision: a.result, reason: a.result === 'rejected' ? 'result_wrong' : null, note: str(a.note) ?? '', evidence: str(t.evidence) ?? '',
     });
-  }
+  };
+  if (Array.isArray(t.approvalHistory)) t.approvalHistory.forEach((a, i) => review(a, `migrated:${id}:review:${pad(i)}`));
+  review(t.approval, `migrated:${id}:review`);
   return out;
 }
+
+const LEVEL_SETTING: Record<LevelKind, string> = { severity: 'bugSeverityMaster', priority: 'bugPriorityMaster' };
 
 export const DEFAULT_FILE_ID = 'FILE-DEFAULT';
 export const INTERNAL_WS_ID = 'ws-internal';
@@ -48,7 +56,7 @@ export const MIGRATE_DEVICE = 'migrate';
 export { DEFAULT_STATUS_MASTER } from '../domain/status';
 
 // Order matters: it is the server_seq order.
-export const TABLE_ORDER: SyncedTable[] = ['files', 'file_shares', 'bug_status_master', 'custom_field_defs', 'testcases', 'bugs', 'bug_events', 'activity_log', 'tc_events'];
+export const TABLE_ORDER: SyncedTable[] = ['files', 'file_shares', 'bug_status_master', 'bug_levels', 'custom_field_defs', 'testcases', 'bugs', 'bug_events', 'activity_log', 'tc_events'];
 
 const FILE_KEYS: Record<string, string> = { id: 'id', name: 'name', workspaceId: 'workspace_id', createdBy: 'created_by', createdAt: 'created_at' };
 const TC_KEYS: Record<string, string> = {
@@ -73,7 +81,8 @@ const invert = (m: Record<string, string>) => Object.fromEntries(Object.entries(
 
 export interface Report {
   counts: Record<string, number>;
-  duplicateCodes: { table: string; scope: string; code: string; ids: string[] }[];
+  // Later holders of a number already used in their workspace, given the next free one (the old app did this on every load).
+  renumbered: { table: string; id: string; from: string; to: string }[];
   movedToInternal: string[];
   internalWorkspaceCreated: boolean;
   usersHashed: number;
@@ -91,6 +100,7 @@ export interface Migrated {
   users: Row[];
   workspaces: Row[];
   secrets: Record<string, string>;
+  notifSeen: Row[];
   report: Report;
 }
 
@@ -138,7 +148,7 @@ export async function transformKv(blobs: KvBlobs, opts: TransformOpts): Promise<
   const bugs = (blobs.qa_bugs ?? []).map((b) => ({ ...b }));
   const log = blobs.qa_activity_log ?? [];
   const report: Report = {
-    counts: {}, duplicateCodes: [], movedToInternal: [], internalWorkspaceCreated: false, usersHashed: 0, usersWithoutPassword: [],
+    counts: {}, renumbered: [], movedToInternal: [], internalWorkspaceCreated: false, usersHashed: 0, usersWithoutPassword: [],
     unknownStatusesAdded: [], skippedUsers: [], orphansToDefaultFile: { testcases: 0, bugs: 0 }, droppedKeys: [], warnings: [],
   };
   const tables = Object.fromEntries(TABLE_ORDER.map((t) => [t, [] as Row[]])) as Record<SyncedTable, Row[]>;
@@ -146,9 +156,9 @@ export async function transformKv(blobs: KvBlobs, opts: TransformOpts): Promise<
 
   // Workspaces, and the Internal workspace for files that had none (they were visible to everyone).
   const workspaces: Row[] = (Array.isArray(settings.workspaces) ? settings.workspaces : []).map((w: Rec) => ({
-    id: String(w.id), name: String(w.name ?? w.id), created_at: str(w.createdAt),
+    id: String(w.id), name: String(w.name ?? w.id), created_at: str(w.createdAt), approval: typeof w.approval === 'boolean' ? Number(w.approval) : null,
   }));
-  for (const w of (settings.workspaces ?? []) as Rec[]) for (const k of Object.keys(w)) if (!['id', 'name', 'createdAt'].includes(k)) report.droppedKeys.push(`workspaces.${k}`);
+  for (const w of (settings.workspaces ?? []) as Rec[]) for (const k of Object.keys(w)) if (!['id', 'name', 'createdAt', 'approval'].includes(k)) report.droppedKeys.push(`workspaces.${k}`);
 
   // Orphans first: both lists get FILE-DEFAULT, as ensureDefaultFile does.
   const needsDefault = testcases.some((t) => !t.fileId) || bugs.some((b) => !b.fileId);
@@ -188,6 +198,17 @@ export async function transformKv(blobs: KvBlobs, opts: TransformOpts): Promise<
     return code;
   };
 
+  // Severity and priority masters: the saved lists, or the defaults.
+  const levels = Object.fromEntries(LEVEL_KINDS.map((kind) => {
+    const saved = settings[LEVEL_SETTING[kind]];
+    return [kind, Array.isArray(saved) && saved.length
+      ? saved.map((l: Rec, i: number): Level => ({ code: String(l.code), name: String(l.name ?? l.code), order: Number(l.order ?? i + 1), slaHours: Number(l.slaHours || Number(l.slaDays || 0) * 24) }))
+      : DEFAULT_LEVELS[kind]];
+  })) as Record<LevelKind, Level[]>;
+  for (const kind of LEVEL_KINDS) for (const l of levels[kind]) {
+    tables.bug_levels.push(stamp({ id: levelId(kind, l.code), kind, name: l.name, sla_hours: l.slaHours || null, sort_order: l.order }));
+  }
+
   // files + file_shares
   for (const f of files) {
     const { cols, extra } = mapRecord(f, FILE_KEYS, ['sharedWith']);
@@ -210,7 +231,7 @@ export async function transformKv(blobs: KvBlobs, opts: TransformOpts): Promise<
   }
 
   bugs.forEach((b) => {
-    const rec = { ...b, priority: b.priority === 'Highest' || b.priority === 'Critical' ? 'Urgent' : b.priority };
+    const rec = { ...b, priority: typeof b.priority === 'string' ? levelName(levels.priority, b.priority) : b.priority };
     const { cols, extra } = mapRecord(rec, BUG_KEYS, BUG_EMBEDDED);
     // An empty array is not the same as a missing key; remember which were present so the export can put them back.
     const emptied = BUG_EMBEDDED.filter((k) => Array.isArray(b[k]) && b[k].length === 0);
@@ -234,19 +255,13 @@ export async function transformKv(blobs: KvBlobs, opts: TransformOpts): Promise<
 
   log.forEach((l, i) => {
     const { cols } = mapRecord(l, LOG_KEYS);
-    tables.activity_log.push({ ...cols, id: str(l.id) ?? `log-${pad(i + 1)}` });
+    tables.activity_log.push({ ...cols, id: str(l.id) ?? `log-${pad(i + 1)}`, evidence: isObj(l.evidence) ? JSON.stringify(l.evidence) : null });
   });
 
-  // Duplicate codes per scope (owning workspace), reported and kept.
   const wsOfFile = new Map(files.map((f) => [String(f.id), String(f.workspaceId)]));
-  for (const [table, rows] of [['bugs', tables.bugs], ['testcases', tables.testcases]] as const) {
-    const seen = new Map<string, string[]>();
-    for (const r of rows) {
-      if (!r.code) continue;
-      const k = `${wsOfFile.get(String(r.file_id)) ?? '?'}\u0000${r.code}`;
-      seen.set(k, [...(seen.get(k) ?? []), String(r.id)]);
-    }
-    for (const [k, ids] of seen) if (ids.length > 1) { const [scope, code] = k.split('\u0000'); report.duplicateCodes.push({ table, scope, code, ids }); }
+  for (const table of ['bugs', 'testcases'] as const) {
+    const rows = tables[table] as { id: string; code?: string | null; file_id?: unknown }[];
+    for (const c of dedupeCodes(rows, (r) => wsOfFile.get(String(r.file_id)) ?? '?')) report.renumbered.push({ table, ...c });
   }
 
   // Users: hash plaintext passwords; legacy single workspaceId becomes workspaceIds; non-vendors join Internal.
@@ -285,15 +300,19 @@ export async function transformKv(blobs: KvBlobs, opts: TransformOpts): Promise<
     internalUsers, movedFiles: report.movedToInternal, orphanFiles: needsDefault ? [DEFAULT_FILE_ID] : [],
   });
   if ('theme' in settings) report.warnings.push('settings.theme dropped (becomes a per-browser setting)');
-  for (const k of Object.keys(settings)) if (!['users', 'workspaces', 'roles', 'rolePermissions', 'bugStatusMaster', 'customFieldDefs', 'geminiApiKey', 'theme'].includes(k)) report.droppedKeys.push(`settings.${k}`);
+  for (const k of Object.keys(settings)) if (!['users', 'workspaces', 'roles', 'rolePermissions', 'bugStatusMaster', 'customFieldDefs', 'geminiApiKey', 'theme', ...Object.values(LEVEL_SETTING)].includes(k)) report.droppedKeys.push(`settings.${k}`);
   for (const k of ['qa_counters', 'qa_trash']) if (k in blobs) report.warnings.push(`${k} not migrated (legacy)`);
+
+  const userIds = new Set(users.map((u) => u.id));
+  const notifSeen = (blobs.notif_seen ?? []).map((n) => ({ user_id: emailId(String(n._id ?? '')), at: str(n.at) })).filter((n) => n.at && userIds.has(n.user_id));
 
   let seq = 0;
   for (const t of TABLE_ORDER) for (const r of tables[t]) r.server_seq = ++seq;
   for (const t of TABLE_ORDER) report.counts[t] = tables[t].length;
   report.counts.users = users.length;
   report.counts.workspaces = workspaces.length;
-  return { tables, users, workspaces, secrets, report };
+  report.counts.notif_seen = notifSeen.length;
+  return { tables, users, workspaces, secrets, notifSeen, report };
 }
 
 const insert = (table: string, cols: string[]) => `INSERT INTO ${table} (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`;
@@ -314,7 +333,8 @@ export async function writeServerDb(db: Db, m: Migrated): Promise<void> {
     }
     const ucols = ['id', 'email', 'name', 'role', 'workspace_ids', 'password_hash', 'session_version', 'access_version', 'created_at'];
     for (const u of m.users) await tx.run(insert('users', ucols), ...ucols.map((c) => u[c] ?? null));
-    for (const w of m.workspaces) await tx.run(insert('workspaces', ['id', 'name', 'created_at']), w.id, w.name, w.created_at ?? null);
+    for (const w of m.workspaces) await tx.run(insert('workspaces', ['id', 'name', 'created_at', 'approval']), w.id, w.name, w.created_at ?? null, w.approval ?? null);
+    for (const n of m.notifSeen) await tx.run(insert('notif_seen', ['user_id', 'at']), n.user_id, n.at);
     for (const [k, v] of Object.entries(m.secrets)) await tx.run('INSERT INTO secrets (key, value) VALUES (?, ?)', k, v);
     await tx.run("UPDATE sync_meta SET value = ? WHERE key = 'seq'", seq);
   });
@@ -379,7 +399,7 @@ export async function exportKv(db: Db, opts: ExportOpts = {}): Promise<Exported>
     const back = Object.fromEntries(emptied.map((k) => [k, [] as Rec[]]));
     return { ...rec, ...back, ...(activity && { activity }), ...(comments && { comments }), ...(assignments && { assignments }) };
   });
-  const qa_activity_log = (await db.all('SELECT * FROM activity_log ORDER BY server_seq')).map((l) => fromCols(l, LOG_KEYS, {}));
+  const qa_activity_log = (await db.all('SELECT * FROM activity_log ORDER BY server_seq')).map((l) => fromCols(l, LOG_KEYS, l.evidence ? { evidence: parseExtra(l.evidence) } : {}));
 
   const tempPasswords: Record<string, string> = {};
   const orig = (opts.originalSettings?.users ?? []) as Rec[];
@@ -392,7 +412,7 @@ export async function exportKv(db: Db, opts: ExportOpts = {}): Promise<Exported>
     if (typeof password !== 'string') { password = mkTemp(); tempPasswords[u.email] = password; }
     return clean({ email: u.email, password, role: u.role, name: u.name || undefined, workspaceIds: ws });
   });
-  let workspaces = (await db.all('SELECT * FROM workspaces ORDER BY rowid')).map((w) => clean({ id: w.id, name: w.name, createdAt: w.created_at }));
+  let workspaces = (await db.all('SELECT * FROM workspaces ORDER BY rowid')).map((w) => clean({ id: w.id, name: w.name, createdAt: w.created_at, approval: w.approval === null ? null : !!w.approval }));
   if (note.createdInternal && internal) workspaces = workspaces.filter((w) => w.id !== internal);
 
   const secret = async (k: string) => (await db.get('SELECT value FROM secrets WHERE key = ?', k))?.value as string | undefined;
@@ -402,6 +422,11 @@ export async function exportKv(db: Db, opts: ExportOpts = {}): Promise<Exported>
   const perms = await secret('role_permissions');
   if (perms) qa_settings.rolePermissions = JSON.parse(perms);
   qa_settings.bugStatusMaster = master.map((s) => clean({ code: s.id, name: s.name, color: s.color, order: s.sort_order }));
+  const levels = await live('bug_levels', 'sort_order, rowid');
+  for (const kind of LEVEL_KINDS) {
+    qa_settings[LEVEL_SETTING[kind]] = levels.filter((l) => l.kind === kind)
+      .map((l) => clean({ code: String(l.id).slice(kind.length + 1), name: l.name, order: l.sort_order, slaHours: l.sla_hours }));
+  }
   const defs = (await live('custom_field_defs', 'server_seq, rowid')).map((d) => ({ label: d.label }));
   if (defs.length) qa_settings.customFieldDefs = defs;
   const gem = await secret('gemini_api_key');

@@ -87,6 +87,25 @@ CREATE INDEX IF NOT EXISTS scope_items_seq ON scope_items(server_seq);
 CREATE INDEX IF NOT EXISTS scope_items_file ON scope_items(file_id);
 `;
 
+export const LEGACY_PORT_SQL = `
+-- Severity and priority levels (Master > Severity & Priority). id = "<kind>:<code>", never reused for another level.
+-- Bugs store the level name; sla_hours (priority only) suggests the due date.
+CREATE TABLE IF NOT EXISTS bug_levels (
+  id TEXT PRIMARY KEY, kind TEXT, name TEXT, sla_hours INTEGER, sort_order INTEGER,
+  hlc TEXT, deleted_at TEXT, updated_by TEXT, server_seq INTEGER
+);
+CREATE INDEX IF NOT EXISTS bug_levels_seq ON bug_levels(server_seq);
+-- JSON { from, to } when a test case's evidence changed.
+ALTER TABLE activity_log ADD COLUMN evidence TEXT;
+`;
+
+export const SERVER_PORT_SQL = `
+-- Server-only. approval 0 turns test case review off for the workspace.
+ALTER TABLE workspaces ADD COLUMN approval INTEGER;
+-- When each user last opened the notification bell, so every device agrees.
+CREATE TABLE IF NOT EXISTS notif_seen (user_id TEXT PRIMARY KEY, at TEXT);
+`;
+
 export const WORKSPACES_SQL = `
 -- Server-only. Admin-managed; delivery to browsers arrives with the client shell.
 CREATE TABLE IF NOT EXISTS workspaces (id TEXT PRIMARY KEY, name TEXT, created_at TEXT);
@@ -105,12 +124,12 @@ export const LOCAL_REJECTED_SQL = `
 CREATE TABLE IF NOT EXISTS rejected (row_id TEXT NOT NULL, tbl TEXT NOT NULL, reason TEXT, at TEXT, PRIMARY KEY (tbl, row_id));
 `;
 
-// [file number, file name, sql]; every script is IF NOT EXISTS so re-running is safe.
+// [file number, file name, sql]; every script is safe to re-run: IF NOT EXISTS, and migrate.ts skips an ADD COLUMN that is already there.
 export type Migration = readonly [number, string, string];
 
 export const MIGRATIONS: Record<'server' | 'local', Migration[]> = {
-  server: [[1, '001_core.sql', CORE_SQL], [2, '002_server.sql', SERVER_SQL], [5, '005_workspaces.sql', WORKSPACES_SQL], [6, '006_tc_events.sql', TC_EVENTS_SQL], [7, '007_scope_items.sql', SCOPE_ITEMS_SQL]],
-  local: [[1, '001_core.sql', CORE_SQL], [3, '003_local.sql', LOCAL_SQL], [4, '004_local_rejected.sql', LOCAL_REJECTED_SQL], [6, '006_tc_events.sql', TC_EVENTS_SQL], [7, '007_scope_items.sql', SCOPE_ITEMS_SQL]],
+  server: [[1, '001_core.sql', CORE_SQL], [2, '002_server.sql', SERVER_SQL], [5, '005_workspaces.sql', WORKSPACES_SQL], [6, '006_tc_events.sql', TC_EVENTS_SQL], [7, '007_scope_items.sql', SCOPE_ITEMS_SQL], [8, '008_legacy_port.sql', LEGACY_PORT_SQL], [9, '009_server_port.sql', SERVER_PORT_SQL]],
+  local: [[1, '001_core.sql', CORE_SQL], [3, '003_local.sql', LOCAL_SQL], [4, '004_local_rejected.sql', LOCAL_REJECTED_SQL], [6, '006_tc_events.sql', TC_EVENTS_SQL], [7, '007_scope_items.sql', SCOPE_ITEMS_SQL], [8, '008_legacy_port.sql', LEGACY_PORT_SQL]],
 };
 
 // One version for both scopes, so a client and server compare like with like.
