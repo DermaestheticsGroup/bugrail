@@ -27,7 +27,7 @@ describe('fetchConfig', () => {
     expect(await fetchConfig((async () => { throw new TypeError('Failed to fetch'); }) as unknown as typeof fetch)).toEqual({ kind: 'offline' });
   });
   test('200 returns the config', async () => {
-    const config = { me: snap, workspaces: [], users: [], roles: [], rolePermissions: {} };
+    const config = { me: snap, workspaces: [], users: [], roles: [], rolePermissions: {}, notifSeen: '' };
     expect(await fetchConfig(res(200, config))).toEqual({ kind: 'ok', config });
   });
 });
@@ -41,7 +41,7 @@ describe('nav', () => {
     expect(navFor('admin', null).map((n) => n.slug)).toEqual(NAV.map((n) => n.slug));
   });
   test('a vendor sees only what the matrix allows', () => {
-    expect(navFor('qa_vendor', null).map((n) => n.slug).sort()).toEqual(['bugs', 'import-export', 'testcases']);
+    expect(navFor('qa_vendor', null).map((n) => n.slug).sort()).toEqual(['bugs', 'import-export', 'reportqa', 'testcases']);
     expect(navFor('qa_vendor', { qa_vendor: { report: true } }).map((n) => n.slug)).toEqual(['report']);
   });
   test('user, role and workspace admin pages are online-only', () => {

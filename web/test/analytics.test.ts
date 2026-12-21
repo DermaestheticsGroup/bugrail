@@ -31,7 +31,9 @@ describe('dashboard numbers', () => {
     [bug('b1', { severity: 'Critical', priority: 'Highest' }), bug('b2', { severity: 'High', priority: 'High' }), bug('b3', { priority: 'Critical' })], []);
   test('counts statuses, severities, and folds Highest and Critical priority into Urgent', () => {
     const s = dashStats(d.tcs, d.bugs);
-    expect(s).toMatchObject({ totalModule: 2, totalTC: 5, passed: 1, failed: 1, notrun: 1, blocked: 1, retest: 1, totalBug: 3, critical: 1, high: 1, low: 1, urgent: 2, prioHigh: 1 });
+    expect(s).toMatchObject({ totalModule: 2, totalTC: 5, passed: 1, failed: 1, notrun: 1, blocked: 1, retest: 1, totalBug: 3 });
+    expect(s.severity.counts).toEqual([1, 1, 0, 1]);
+    expect(s.priority).toMatchObject({ labels: ['Urgent', 'High', 'Medium', 'Low'], counts: [2, 1, 0, 0] });
   });
   test('the empty case is all zeros, not NaN', () => {
     expect(dashStats([], [])).toMatchObject({ totalTC: 0, totalBug: 0, totalModule: 0 });
@@ -114,15 +116,15 @@ describe('notifications over local rows', () => {
   test('the tester hears about the developer fix but not about their own close', () => {
     const n = NotifCalc.build({ bugs: d.bugs, testcases: d.tcs, me: 'qa@x.test' });
     expect(n.events).toHaveLength(1);
-    expect(n.events[0].text).toContain('OPEN → RESOLVED (diperbaiki) oleh dev@x.test');
+    expect(n.events[0].text).toContain('ditandai sebagai RESOLVED oleh dev');
   });
   test('the assignee is told of a new assignment, a new bug within a minute of its report date reads as new', () => {
     const n = NotifCalc.build({ bugs: d.bugs, testcases: [], me: 'dev@x.test' });
-    expect(n.events.find((e) => e.text.includes('Bug baru'))).toBeDefined();
+    expect(n.events.find((e) => e.head === 'Bug Baru')).toBeDefined();
   });
   test('reminders are one line per file the user created with Open cases', () => {
     const n = NotifCalc.build({ bugs: [], testcases: d.tcs, me: 'qa@x.test' });
-    expect(n.reminders).toEqual([{ fileId: 'f1', count: 1 }, { fileId: 'f2', count: 1 }]);
+    expect(n.reminders.map(({ fileId, count }) => ({ fileId, count }))).toEqual([{ fileId: 'f1', count: 1 }, { fileId: 'f2', count: 1 }]);
     expect(NotifCalc.build({ bugs: d.bugs, testcases: d.tcs, me: 'qa@x.test', canBug: false, canTc: false })).toEqual({ events: [], reminders: [] });
   });
   test('unread counts events newer than the last time the panel was opened; never opened means all unread', () => {

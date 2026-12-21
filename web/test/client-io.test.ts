@@ -135,7 +135,7 @@ describe('backup', () => {
     const text = JSON.stringify(await makeBackup(db));
     const fresh = await make();
     const c2: Ctx = { db: fresh, clock: createClock('d2'), email: 'bob@bugrail.test', role: 'qa_internal' };
-    expect(await restoreBackup(c2, parseBackup(text))).toBe(3);
+    expect(await restoreBackup(c2, parseBackup(text))).toEqual({ written: 3, skipped: 0 });
     const bug = (await fresh.get("SELECT * FROM bugs WHERE id = 'b1'")) as Row;
     expect([bug.title, bug.code, bug.updated_by]).toEqual(['T', null, 'bob@bugrail.test']);
     expect(await fresh.all('SELECT * FROM outbox')).toHaveLength(3);

@@ -17,6 +17,7 @@ const sync = async (u: keyof typeof USERS = 'alice', db = local) => { await push
 const make = async () => { const d = (await connect(':memory:')) as unknown as Db; await applyMigrations(d, 'local'); return d; };
 const form = (over: Partial<BugForm> = {}): BugForm => ({ ...emptyBugForm('alice@bugrail.test', 'OPEN'), module: 'Login', title: 'Login fails badly', actual_result: 'it shows a 500', steps: '1. open the page\n2. press login', expected_result: 'user is logged in', severity: 'High', ...over });
 const create = async (over: Partial<BugForm> = {}) => saveBug(ctx, { fileId: fid, form: form(over), isQA: false, firstStatus: 'OPEN' });
+const dev = { isQA: false, canClose: true };
 const row = async (id: unknown) => (await local.get('SELECT * FROM bugs WHERE id = ?', id)) as Row;
 
 beforeEach(async () => {
@@ -60,13 +61,13 @@ describe('saveBug', () => {
   });
   test('a status move through the form needs the rule, a note when it needs one, and writes a status event', async () => {
     const b = await create();
-    const go = (to: string, change?: { note: string; attachment: string }, isQA = false) => saveBug(ctx, { fileId: fid, bugId: String(b.id), form: form({ status_code: to }), isQA, change, firstStatus: 'OPEN' });
+    const go = (to: string, change?: { note: string; attachment: string }, isQA = false) => saveBug(ctx, { fileId: fid, bugId: String(b.id), form: form({ status_code: to }), isQA, canClose: true, change, firstStatus: 'OPEN' });
     await go('IN_PROGRESS'); // dev flow: no note
-    await expect(go('CLOSED')).rejects.toThrow('A note is required');
-    await go('CLOSED', { note: 'verified', attachment: '' });
+    await expect(go('CLOSED')).rejects.toThrow('Keterangan wajib diisi');
+    await go('CLOSED', { note: 'verified', attachment: 'http://e/1' });
     const ev = (await bugTimeline(ctx, String(b.id))).filter((e) => e.kind === 'status');
     expect(ev.map((e) => [e.from_status, e.to_status, e.note])).toEqual([['OPEN', 'IN_PROGRESS', ''], ['IN_PROGRESS', 'CLOSED', 'verified']]);
-    await expect(go('OPEN', { note: 'n', attachment: '' }, true)).rejects.toThrow(QA_BLOCK_MESSAGE); // QA may only leave RETEST
+    await expect(go('OPEN', { note: 'n', attachment: 'http://e/1' }, true)).rejects.toThrow(QA_BLOCK_MESSAGE); // QA may only leave RETEST
   });
   test('limited edit changes only status and priority', async () => {
     const b = await create({ priority: 'Low' });
@@ -76,7 +77,7 @@ describe('saveBug', () => {
   test('editing a deleted bug is refused', async () => {
     const b = await create();
     await deleteBugs(ctx, [String(b.id)]);
-    await expect(saveBug(ctx, { fileId: fid, bugId: String(b.id), form: form(), isQA: false, firstStatus: 'OPEN' })).rejects.toThrow('no longer exists');
+    await expect(saveBug(ctx, { fileId: fid, bugId: String(b.id), form: form(), isQA: false, firstStatus: 'OPEN' })).rejects.toThrow('sudah tidak ada');
   });
 });
 
@@ -93,14 +94,14 @@ describe('events', () => {
 describe('changeStatus, comments, delete', () => {
   test('bulk move writes one event per moved bug, skips ones already there, and checks the rule for all first', async () => {
     const a = await create({ title: 'First bug here' }), b = await create({ title: 'Second bug here' });
-    await changeStatus(ctx, [String(b.id)], 'IN_PROGRESS', null, false);
-    expect(await changeStatus(ctx, [String(a.id), String(b.id)], 'IN_PROGRESS', null, false)).toBe(1);
-    await expect(changeStatus(ctx, [String(a.id), String(b.id)], 'CLOSED', null, false)).rejects.toThrow('A note is required');
-    expect(await changeStatus(ctx, [String(a.id), 'ghost'], 'CLOSED', { note: 'ok', attachment: '' }, false)).toBe(1);
+    await changeStatus(ctx, [String(b.id)], 'IN_PROGRESS', null, dev);
+    expect(await changeStatus(ctx, [String(a.id), String(b.id)], 'IN_PROGRESS', null, dev)).toBe(1);
+    await expect(changeStatus(ctx, [String(a.id), String(b.id)], 'CLOSED', null, dev)).rejects.toThrow('Keterangan wajib diisi');
+    expect(await changeStatus(ctx, [String(a.id), 'ghost'], 'CLOSED', { note: 'ok', attachment: 'http://e/1' }, dev)).toBe(1);
     expect(await local.get("SELECT 1 AS x FROM bugs WHERE id = 'ghost'")).toBeUndefined();
     // a QA-only user: the rule blocks the whole batch before anything is written
     const before = Number((await local.get('SELECT count(*) AS n FROM bug_events')).n);
-    await expect(changeStatus(ctx, [String(b.id)], 'RESOLVED', { note: 'n', attachment: '' }, true)).rejects.toThrow(QA_BLOCK_MESSAGE);
+    await expect(changeStatus(ctx, [String(b.id)], 'RESOLVED', { note: 'n', attachment: '' }, { isQA: true })).rejects.toThrow(QA_BLOCK_MESSAGE);
     expect(Number((await local.get('SELECT count(*) AS n FROM bug_events')).n)).toBe(before);
   });
   test('the status clock moves only with a status change', async () => {
@@ -108,7 +109,7 @@ describe('changeStatus, comments, delete', () => {
     const h0 = String((await row(b.id)).status_hlc);
     await saveBug(ctx, { fileId: fid, bugId: String(b.id), form: form({ title: 'Renamed but not moved' }), isQA: false, firstStatus: 'OPEN' });
     expect(String((await row(b.id)).status_hlc)).toBe(h0);
-    await changeStatus(ctx, [String(b.id)], 'IN_PROGRESS', null, false);
+    await changeStatus(ctx, [String(b.id)], 'IN_PROGRESS', null, dev);
     expect(String((await row(b.id)).status_hlc) > h0).toBe(true);
   });
   test('comments: trimmed, empty ignored, refused on a missing bug', async () => {
@@ -116,7 +117,7 @@ describe('changeStatus, comments, delete', () => {
     expect(await addComment(ctx, String(b.id), '   ')).toBe(false);
     expect(await addComment(ctx, String(b.id), '  hello  ')).toBe(true);
     expect((await bugTimeline(ctx, String(b.id))).filter((e) => e.kind === 'comment').map((e) => e.text)).toEqual(['hello']);
-    await expect(addComment(ctx, 'ghost', 'x')).rejects.toThrow('no longer exists');
+    await expect(addComment(ctx, 'ghost', 'x')).rejects.toThrow('sudah tidak ada');
   });
   test('delete skips missing and already-deleted bugs and reports the real count', async () => {
     const a = await create({ title: 'To be deleted one' });
@@ -127,14 +128,14 @@ describe('changeStatus, comments, delete', () => {
 });
 
 describe('server agreement', () => {
-  test('a pm_ba status move is accepted; a QA-role move out of OPEN is refused by the server and parked', async () => {
+  test('an admin status move is accepted; a QA-role move out of OPEN is refused by the server and parked', async () => {
     const b = await create();
     await sync('alice');
     const pm = await make();
-    await pullAll(pm, t('pm'));
-    const pctx: Ctx = { db: pm, clock: createClock('pm'), email: 'pm@bugrail.test', role: 'pm_ba', memberOf: ['ws-a'] };
-    await changeStatus(pctx, [String(b.id)], 'IN_PROGRESS', null, false);
-    const r = await pushOutbox(pm, t('pm'));
+    await pullAll(pm, t('admin'));
+    const pctx: Ctx = { db: pm, clock: createClock('pm'), email: USERS.admin.email, role: 'admin' };
+    await changeStatus(pctx, [String(b.id)], 'IN_PROGRESS', null, dev);
+    const r = await pushOutbox(pm, t('admin'));
     expect(r!.rejected).toEqual([]);
     expect(String((await server.get('SELECT status_code FROM bugs WHERE id = ?', b.id)).status_code)).toBe('IN_PROGRESS');
     // alice (qa_internal has bugreport_statusQA): the client rule would block her too, so bypass it to prove the server agrees
@@ -184,9 +185,9 @@ describe('model', () => {
     expect(reopenCount([{ kind: 'status', to_status: 'REOPENED' }, { kind: 'status', to_status: 'RETEST' }, { kind: 'status', to_status: 'CLOSED' }, { kind: 'comment', to_status: 'RETEST' }])).toBe(2);
   });
   test('rule: only moving bugs count, note needed outside the dev flow', () => {
-    expect(statusRule([{ status_code: 'OPEN' }], 'OPEN', true)).toEqual({ ok: true, needNote: false });
-    expect(statusRule([{ status_code: 'OPEN' }], 'IN_PROGRESS', false)).toEqual({ ok: true, needNote: false });
-    expect(statusRule([{ status_code: 'OPEN' }, { status_code: 'RETEST' }], 'CLOSED', false)).toEqual({ ok: true, needNote: true });
+    expect(statusRule([{ status_code: 'OPEN' }], 'OPEN', true)).toEqual({ ok: true, needNote: false, needEvidence: false });
+    expect(statusRule([{ status_code: 'OPEN' }], 'IN_PROGRESS', false)).toEqual({ ok: true, needNote: false, needEvidence: false });
+    expect(statusRule([{ status_code: 'OPEN' }, { status_code: 'RETEST' }], 'CLOSED', false)).toEqual({ ok: true, needNote: true, needEvidence: true });
     expect(statusRule([{ status_code: 'OPEN' }], 'CLOSED', true).ok).toBe(false);
   });
   test('tcPrefill turns steps into text and keeps only URLs from the evidence', () => {

@@ -1,7 +1,7 @@
 import { test } from 'bun:test';
 import assert from 'node:assert';
-import { BUG_FORM } from '../lib/domain/forms';
-import { normPriority } from '../lib/domain/status';
+import { BUG_FORM, BUG_TITLE_MAX } from '../lib/domain/forms';
+import { DEFAULT_LEVELS, levelName } from '../lib/domain/levels';
 
 
 test('bug form rules, similar bugs, priority normalisation', () => {
@@ -16,7 +16,7 @@ test('bug form rules, similar bugs, priority normalisation', () => {
   assert.strictEqual(keys(BUG_FORM.errors({}, false)), 'actualResult,title', 'edit keeps the old minimum');
 
   assert.ok(BUG_FORM.errors({ ...valid, title: 'abcd' }).title, 'title < 5');
-  assert.ok(BUG_FORM.errors({ ...valid, title: 'x'.repeat(151) }).title, 'title > 150');
+  assert.ok(BUG_FORM.errors({ ...valid, title: 'x'.repeat(BUG_TITLE_MAX + 1) }).title, 'title too long');
   assert.ok(!BUG_FORM.errors({ ...valid, title: '  abcde  ' }).title, 'title is trimmed');
   assert.ok(BUG_FORM.errors({ ...valid, steps: 'short' }).steps, 'steps < 10');
   assert.ok(BUG_FORM.errors({ ...valid, description: 'x'.repeat(2001) }).description, 'notes > 2000');
@@ -44,8 +44,8 @@ test('bug form rules, similar bugs, priority normalisation', () => {
   assert.strictEqual(JSON.stringify(BUG_FORM.similar('abc', bugs).map(b => b.id)), JSON.stringify([]), 'min 5 chars');
   assert.strictEqual(JSON.stringify(BUG_FORM.similar('Export excel error', bugs).map(b => b.id)), JSON.stringify([]));
 
-  assert.strictEqual(normPriority('Highest'), 'Urgent');
-  assert.strictEqual(normPriority('Critical'), 'Urgent');
-  assert.strictEqual(normPriority('High'), 'High');
+  assert.strictEqual(levelName(DEFAULT_LEVELS.priority, 'Highest'), 'Urgent');
+  assert.strictEqual(levelName(DEFAULT_LEVELS.priority, 'Critical'), 'Urgent');
+  assert.strictEqual(levelName(DEFAULT_LEVELS.priority, 'High'), 'High');
 
 });

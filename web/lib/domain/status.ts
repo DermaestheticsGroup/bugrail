@@ -1,16 +1,16 @@
-// Legacy priority values (form used "Critical", dashboard "Highest") read as the current top level.
-export const normPriority = (p: string): string => (p === 'Highest' || p === 'Critical' ? 'Urgent' : p);
-
 /* Bug status rules, by status code (Master Status). Dev flow OPEN / IN_PROGRESS /
-   RETEST moves freely without a note. QA (permission bugreport_statusQA) may only
-   take a bug out of RETEST, to OPEN/BLOCKED/RESOLVED/CLOSED, always with a note.
-   Any other move needs a note. */
+   RETEST moves without a note, except into RETEST (say what to check). QA (permission
+   bugreport_statusQA) may only take a bug out of RETEST, to OPEN/BLOCKED/RESOLVED/CLOSED/REJECTED,
+   always with a note. Any other move needs a note. */
 export function statusTransitionRule(from: string, to: string, isQA: boolean): { ok: boolean; needNote: boolean } {
   const DEV_FLOW = ['OPEN', 'IN_PROGRESS', 'RETEST'];
-  const QA_TARGETS = ['OPEN', 'BLOCKED', 'RESOLVED', 'CLOSED'];
+  const QA_TARGETS = ['OPEN', 'BLOCKED', 'RESOLVED', 'CLOSED', 'REJECTED'];
   if (isQA) return { ok: from === 'RETEST' && QA_TARGETS.includes(to), needNote: true };
-  return { ok: true, needNote: !(DEV_FLOW.includes(from) && DEV_FLOW.includes(to)) };
+  return { ok: true, needNote: to === 'RETEST' || !(DEV_FLOW.includes(from) && DEV_FLOW.includes(to)) };
 }
+// Moves that also need an attachment (the evidence): anyone closing, QA sending back or rejecting, anyone handing over for retest.
+export const needsEvidence = (from: string, to: string, isQA: boolean): boolean =>
+  to === 'CLOSED' || (isQA && (to === 'OPEN' || to === 'REJECTED')) || (to === 'RETEST' && ['OPEN', 'IN_PROGRESS', 'RESOLVED'].includes(from));
 
 type ResolvedBug = { status?: string; reportDate?: string; activity?: { to?: string; at: string }[] };
 

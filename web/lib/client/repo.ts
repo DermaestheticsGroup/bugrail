@@ -68,10 +68,11 @@ export const liveRows = (db: Db, tbl: SyncedTable, where = '1', ...params: unkno
   db.all(`SELECT * FROM ${tbl} WHERE deleted_at IS NULL AND (${where}) ORDER BY rowid`, ...params);
 
 // Activity log rows are insert-only and the server only accepts the author's own email in a workspace they belong to.
-export const logActivity = (ctx: Ctx, workspaceId: string | null, action: string, label: string) =>
+// `evidence` is kept when a test case's evidence changed, so the log can show the old and the new link.
+export const logActivity = (ctx: Ctx, workspaceId: string | null, action: string, label: string, evidence?: { from: string; to: string }) =>
   upsertRow(ctx, 'activity_log', newId('log'), {
     ts: new Date().toISOString(), actor_email: ctx.email, actor_role: ctx.role ?? '',
     // The file's workspace when the user belongs to it, else their own first one (a vendor editing a shared file).
     workspace_id: ctx.memberOf && !(workspaceId && ctx.memberOf.includes(workspaceId)) ? ctx.memberOf[0] ?? null : workspaceId,
-    action, label,
+    action, label, evidence: evidence && evidence.from !== evidence.to ? JSON.stringify(evidence) : null,
   });

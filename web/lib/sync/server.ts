@@ -5,7 +5,8 @@ import type { Db, Row, Tx } from '../db-types';
 import type { User } from './users';
 import { can, normalizeEmail, type RolePermissions } from '../domain/auth';
 import { deriveReview, reviewError, type TcEvent } from '../domain/review';
-import { moduleAbbrev } from '../domain/ids';
+import { dedupeCodes, moduleAbbrev } from '../domain/ids';
+import { passLinkedTestCase } from './linked';
 import { statusTransitionRule } from '../domain/status';
 
 export interface PushRow { tbl: SyncedTable; row: Row }
@@ -46,7 +47,7 @@ function visibleFilesSql(u: User): { sql: string; params: string[] } {
 function visibilityFilter(tbl: SyncedTable, u: User): { sql: string; params: string[] } {
   if (isAdmin(u)) return { sql: '1', params: [] };
   // Global, non-secret config.
-  if (tbl === 'bug_status_master' || tbl === 'custom_field_defs') return { sql: '1', params: [] };
+  if (tbl === 'bug_status_master' || tbl === 'bug_levels' || tbl === 'custom_field_defs') return { sql: '1', params: [] };
   const vf = visibleFilesSql(u);
   const w = u.workspaceIds;
   if (w.length === 0) return { sql: '0', params: [] };
@@ -102,6 +103,8 @@ async function denyReason(tx: Tx, u: User, perms: RolePermissions | null, tbl: S
     if (row.kind !== 'run' && row.kind !== 'review') return 'bad event kind';
     if (row.kind === 'review') {
       if (!ok('testcase_approve')) return 'not allowed: testcase_approve';
+      const w = await tx.get('SELECT w.approval FROM testcases t JOIN files f ON f.id = t.file_id JOIN workspaces w ON w.id = f.workspace_id WHERE t.id = ?', row.testcase_id);
+      if (w?.approval === 0) return 'review is turned off for this workspace';
       const prior = (await tx.all('SELECT * FROM tc_events WHERE testcase_id = ?', row.testcase_id)) as unknown as TcEvent[];
       const lastRun = deriveReview(prior).lastRun;
       const err = reviewError({ decision: String(row.decision), reason: row.reason as string, note: row.note as string }, !!lastRun && lastRun.status !== 'Open');
@@ -161,11 +164,17 @@ async function denyReason(tx: Tx, u: User, perms: RolePermissions | null, tbl: S
         return isAdmin(u) || row.status_code === 'OPEN' ? null : 'new bugs must start OPEN';
       }
       if (row.deleted_at && !existing.deleted_at) return ok('bugreport_delete') ? null : 'not allowed: bugreport_delete';
-      const SP = new Set(['status_code', 'status_hlc', 'priority', 'hlc', 'updated_by', 'server_seq', 'code']);
-      const onlySP = TABLES.bugs.columns.every((c) => SP.has(c) || (row[c] ?? null) === (existing[c] ?? null));
-      if (!ok('bugreport_update') && !(onlySP && ok('bugreport_updateStatusPriority'))) return 'not allowed: bugreport_update';
-      // Only a write that wins the status clock changes the status, so only that one needs the transition check.
-      if (row.status_code !== existing.status_code && String(row.status_hlc) > String(existing.status_hlc ?? '')) {
+      // Only a write that wins the status clock changes the status, so only that one needs the transition checks.
+      const moves = row.status_code !== existing.status_code && String(row.status_hlc) > String(existing.status_hlc ?? '');
+      if (!ok('bugreport_update')) {
+        // Without full edit: status needs bugreport_updateStatusPriority, priority and due date need bugreport_priority (see lockPriority).
+        const LIMITED = new Set(['status_code', 'status_hlc', 'priority', 'extra', 'hlc', 'updated_by', 'server_seq', 'code']);
+        const rest = (x: Row) => JSON.stringify(Object.entries({ ...extraOf(x), dueDate: undefined, dueDateBy: undefined }).sort());
+        const onlyLimited = TABLES.bugs.columns.every((c) => LIMITED.has(c) || (row[c] ?? null) === (existing[c] ?? null)) && rest(row) === rest(existing);
+        if (!onlyLimited || !(ok('bugreport_updateStatusPriority') || (ok('bugreport_priority') && !moves))) return 'not allowed: bugreport_update';
+      }
+      if (moves) {
+        if (row.status_code === 'CLOSED' && !ok('bugreport_close')) return 'not allowed: bugreport_close';
         const t = statusTransitionRule(String(existing.status_code), String(row.status_code), ok('bugreport_statusQA'));
         if (!t.ok) return 'status transition not allowed';
       }
@@ -184,13 +193,34 @@ async function denyReason(tx: Tx, u: User, perms: RolePermissions | null, tbl: S
       if (existing && existing.file_id !== row.file_id) return 'scope item cannot move files';
       return (await fileVisible(tx, u, row.file_id)) ? null : 'file not visible';
     }
-    case 'bug_status_master': return ok('master') ? null : 'not allowed: master';
+    case 'bug_status_master':
+    case 'bug_levels': return ok('master') ? null : 'not allowed: master';
     case 'custom_field_defs': return ok('settings') ? null : 'not allowed: settings';
     case 'activity_log':
       if (row.actor_email !== u.email) return 'actor is not you';
       return u.workspaceIds.includes(row.workspace_id as string) ? null : 'workspace not yours';
     default: return 'not allowed';
   }
+}
+
+const extraOf = (r: Row | null | undefined): Row => {
+  try { const x = JSON.parse(String(r?.extra || '{}')); return x && typeof x === 'object' && !Array.isArray(x) ? x : {}; } catch { return {}; }
+};
+
+/* Priority and Due Date belong to whoever holds bugreport_priority (the PM). A write from anyone else keeps the stored
+   values instead of being refused: devices send whole rows, so a developer editing a title offline would otherwise
+   undo, or be blocked by, a priority set meanwhile. The clock moves one tick past the sender's so the kept values reach it. */
+async function lockPriority(tx: Tx, u: User, perms: RolePermissions | null, row: Row): Promise<void> {
+  if (allowed(u, perms, 'bugreport_priority')) return;
+  const old = await tx.get('SELECT priority, extra FROM bugs WHERE id = ?', row.id);
+  const mine = extraOf(row), kept = extraOf(old);
+  if ((row.priority || '') === (old?.priority || '') && (mine.dueDate || '') === (kept.dueDate || '')) return;
+  row.priority = old?.priority ?? '';
+  const { dueDate: _d, dueDateBy: _b, ...rest } = mine;
+  void [_d, _b];
+  row.extra = JSON.stringify({ ...rest, ...('dueDate' in kept ? { dueDate: kept.dueDate, dueDateBy: kept.dueDateBy } : {}) });
+  const m = /^(\d{15})-(\d{5})-/.exec(String(row.hlc));
+  if (m) row.hlc = `${m[1]}-${String(Math.min(Number(m[2]) + 1, 99_999)).padStart(5, '0')}-server`;
 }
 
 const comparable = (tbl: SyncedTable, row: Row) =>
@@ -205,6 +235,8 @@ export async function push(db: Db, user: User, input: unknown[], touched?: Set<s
     const result: PushResult = { accepted: [], rejected: [], server: [] };
     const sent = new Map<string, PushRow>();
     const moved = new Set<string>(); // workspaces whose visibility changed
+    const movedFiles: string[] = [];
+    const statusEvents: Row[] = [];
     const perms = await loadPerms(tx);
     for (const item of overflow as { row?: Row }[]) result.rejected.push({ id: String(item?.row?.id ?? ''), reason: 'too many rows' });
 
@@ -217,6 +249,7 @@ export async function push(db: Db, user: User, input: unknown[], touched?: Set<s
       const id = String(row.id ?? '');
       const tbl = item?.tbl;
       if (!isSyncedTable(tbl)) { result.rejected.push({ id, reason: 'unknown table' }); continue; }
+      if (tbl === 'bugs' && typeof row.id === 'string' && !badHlc(row.hlc)) await lockPriority(tx, user, perms, row);
       const reason = await denyReason(tx, user, perms, tbl, row);
       if (reason) { result.rejected.push({ id, tbl, reason }); continue; }
       if (TABLES[tbl].columns.includes('code')) row.code = null; // the server owns codes
@@ -230,13 +263,17 @@ export async function push(db: Db, user: User, input: unknown[], touched?: Set<s
         if (before) {
           const after = tbl === 'files' ? await tx.get('SELECT workspace_id FROM files WHERE id = ?', row.id)
             : await tx.get('SELECT f.workspace_id FROM bugs b JOIN files f ON f.id = b.file_id WHERE b.id = ?', row.id);
-          if (after && after.workspace_id !== before.workspace_id) moved.add(before.workspace_id).add(after.workspace_id);
+          if (after && after.workspace_id !== before.workspace_id) {
+            moved.add(before.workspace_id).add(after.workspace_id);
+            if (tbl === 'files') movedFiles.push(id);
+          }
         }
         if (tbl === 'file_shares') {
           const sh = await tx.get('SELECT s.workspace_id, f.workspace_id AS owner FROM file_shares s LEFT JOIN files f ON f.id = s.file_id WHERE s.id = ?', row.id);
           for (const w of [sh.workspace_id, sh.owner]) if (w) moved.add(w);
         }
       }
+      if (r.changes > 0 && tbl === 'bug_events' && row.kind === 'status') statusEvents.push(row);
       result.accepted.push(id);
       sent.set(`${tbl}:${id}`, { tbl, row });
     }
@@ -258,6 +295,22 @@ export async function push(db: Db, user: User, input: unknown[], touched?: Set<s
       }
     }
 
+    // Numbers are unique per workspace, so rows that arrived with a file give way to the ones already there.
+    let renumbered = false;
+    for (const fid of movedFiles) for (const tbl of ['bugs', 'testcases'] as const) {
+      const all = (await tx.all(
+        `SELECT r.id, r.code, r.file_id FROM ${tbl} r JOIN files f ON f.id = r.file_id
+         WHERE f.workspace_id IS (SELECT workspace_id FROM files WHERE id = ?) AND r.code IS NOT NULL ORDER BY r.rowid`, fid,
+      )) as { id: string; code: string; file_id: string }[];
+      for (const c of dedupeCodes(all, () => '', fid)) {
+        seq += 1;
+        await tx.run(`UPDATE ${tbl} SET code = ?, server_seq = ? WHERE id = ?`, c.to, seq, c.id);
+        renumbered = true;
+      }
+    }
+    // After the codes, so the activity entry can name the bug by its number.
+    for (const ev of statusEvents) seq = await passLinkedTestCase(tx, ev, user, seq);
+
     await tx.run("UPDATE sync_meta SET value = ? WHERE key = 'seq'", seq);
     if (touched) {
       for (const [, s] of sent) {
@@ -274,9 +327,10 @@ export async function push(db: Db, user: User, input: unknown[], touched?: Set<s
       for (const w of moved) touched.add(w);
     }
     if (moved.size) {
-      for (const u of await tx.all('SELECT id, workspace_ids FROM users')) {
+      for (const u of await tx.all('SELECT id, role, workspace_ids FROM users')) {
         const ws: string[] = JSON.parse(u.workspace_ids || '[]');
-        if (ws.some((w) => moved.has(w))) await bumpAccess(tx, u.id);
+        // A client never replaces a number it already has, so everyone who can see a renumbered row starts over, admins too.
+        if (ws.some((w) => moved.has(w)) || (renumbered && u.role === 'admin')) await bumpAccess(tx, u.id);
       }
     }
 

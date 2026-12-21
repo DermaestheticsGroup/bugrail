@@ -1,4 +1,6 @@
 // Ported from qa-app/js/report.js (ReportCalc only; rendering stays in the UI layer).
+import { DEFAULT_LEVELS, dueAt, levelName, type Level } from './levels';
+import { wibDay, wibToday } from './metrics';
 import { key } from './scope';
 // Bug statuses are codes (CLOSED, REJECTED, REOPENED, RETEST); test case statuses keep their names.
 // Rows come from the DB layer as loose records until Phase 3 types them.
@@ -12,13 +14,18 @@ export const ReportCalc = {
   GO_PASS_RATE: 95,
   COND_PASS_RATE: 90,
   COND_MAX_HIGH_OPEN: 2,
-  SLA_DAYS: <Record<string, number>>{ Critical: 1, High: 3, Medium: 7, Low: 14 },
   SPEED_FAST_PCT: 80,
   SPEED_OK_PCT: 50,
   DONE_STATUSES: ['CLOSED', 'REJECTED'],       // Resolved is not done: QA hasn't verified it yet
   REOPEN_STATUSES: ['REOPENED', 'RETEST'],     // same as BugReportModule.reopenCount
+  WAITING_QA: ['RETEST'],                      // fixed by the developer, waiting for QA
+  RETEST_LATE_DAYS: 2,
+  TREND_DAYS: 14,
+  STALE_DAYS: 14,
 
   isOpen(bug: Bug){ return !this.DONE_STATUSES.includes(bug.status); },
+  // The level's code when the caller resolved it, so renaming a severity in the master cannot switch the go-live gate off.
+  sevCode(b: Bug): string { return b.severityCode || String(b.severity || '').toUpperCase(); },
   moduleOf(x: Rec){ return x.module || '(Tanpa Module)'; },
   RISK: <Record<string, number>>{ UNRATED: 0, NO_GO: 1, CONDITIONAL: 2, GO: 3 }, // table order: riskiest first
 
@@ -53,8 +60,8 @@ export const ReportCalc = {
     const executed = total - notRun;
     const passRate = executed ? Math.round(passed / executed * 1000) / 10 : null;
     const openBugs = bugs.filter(b => this.isOpen(b));
-    const openCritical = openBugs.filter(b => b.severity === 'Critical');
-    const openHigh = openBugs.filter(b => b.severity === 'High');
+    const openCritical = openBugs.filter(b => this.sevCode(b) === 'CRITICAL');
+    const openHigh = openBugs.filter(b => this.sevCode(b) === 'HIGH');
 
     let verdict = 'NO_GO';
     // passRate is null only when nothing ran; null compares false against every threshold, as before.
@@ -91,7 +98,7 @@ export const ReportCalc = {
       if (highOver) items.push(`Tutup ${m.openHigh.length} bug High di ${m.module}`);
       if (m.notRun && m.passRate !== null) items.push(`Jalankan ${m.notRun} test tersisa di ${m.module}`);
     });
-    return { items: items.slice(0, limit), more: Math.max(0, items.length - limit) };
+    return { items: items.slice(0, limit), more: Math.max(0, items.length - limit), rest: items.slice(limit) };
   },
 
   /* Contextual filter: each module / round option with its test case count in
@@ -146,38 +153,80 @@ export const ReportCalc = {
     return { rows, byModule, totalReopens };
   },
 
-  /* Fix time = reportDate -> last "-> Closed" entry in the status log. Bugs closed
-     without a logged transition (imported/old data) can't be measured. */
-  speedStats(bugs: Bug[], now = Date.now()){
-    const slaHours = (sev: string) => (this.SLA_DAYS[sev] || this.SLA_DAYS.Medium) * 24;
-    const bySeverity: Record<string, Rec> = {};
-    Object.keys(this.SLA_DAYS).forEach(s => { bySeverity[s] = { count: 0, onTime: 0, totalHours: 0 }; });
+  /* Fix time = reportDate -> last "-> Closed" entry in the status log, measured against the bug's own due date (what the PM
+     set, or the priority's SLA). No priority or due date: no target, so the bug is left out. Bugs closed without a logged
+     transition (imported/old data) can't be measured. Rows are grouped by the priority levels of the master. */
+  speedStats(bugs: Bug[], now = Date.now(), levels: Level[] = DEFAULT_LEVELS.priority){
+    const byPriority: Record<string, { count: number; onTime: number; totalHours: number; avgHours: number; slaHours: number }> = {};
+    levels.forEach(l => { byPriority[l.name] = { count: 0, onTime: 0, totalHours: 0, avgHours: 0, slaHours: l.slaHours }; });
     let measured = 0, onTime = 0, unmeasured = 0;
-    const overdueOpen: Rec[] = [];
+    const overdueOpen: { bug: Bug; ageHours: number; slaHours: number }[] = [];
+    const hoursFrom = (b: Bug, t: number) => (t - new Date(b.reportDate).getTime()) / 36e5;
 
     bugs.forEach(b => {
-      const sev = this.SLA_DAYS[b.severity] ? b.severity : 'Medium';
+      const due = dueAt(b);
+      if (!due || !b.reportDate) return;
+      const target = hoursFrom(b, Date.parse(due));
       if (b.status === 'CLOSED'){
         const closed = (b.activity || []).filter((a: Rec) => a.to === 'CLOSED');
-        const hours = closed.length && b.reportDate ? (new Date(closed[closed.length - 1].at).getTime() - new Date(b.reportDate).getTime()) / 36e5 : NaN;
+        const hours = closed.length ? hoursFrom(b, new Date(closed[closed.length - 1].at).getTime()) : NaN;
         if (!(hours >= 0)){ unmeasured++; return; }
+        const row = byPriority[levelName(levels, b.priority)] ??= { count: 0, onTime: 0, totalHours: 0, avgHours: 0, slaHours: 0 };
         measured++;
-        bySeverity[sev].count++;
-        bySeverity[sev].totalHours += hours;
-        if (hours <= slaHours(sev)){ onTime++; bySeverity[sev].onTime++; }
-      } else if (this.isOpen(b) && b.reportDate){
-        const age = (now - new Date(b.reportDate).getTime()) / 36e5;
-        if (age > slaHours(sev)) overdueOpen.push({ bug: b, ageHours: age, slaHours: slaHours(sev) });
+        row.count++;
+        row.totalHours += hours;
+        if (hours <= target){ onTime++; row.onTime++; }
+      } else if (this.isOpen(b) && Date.parse(due) < now){
+        overdueOpen.push({ bug: b, ageHours: hoursFrom(b, now), slaHours: target });
       }
     });
 
-    Object.values(bySeverity).forEach(s => { s.avgHours = s.count ? s.totalHours / s.count : 0; });
+    Object.values(byPriority).forEach(s => { s.avgHours = s.count ? s.totalHours / s.count : 0; });
     overdueOpen.sort((a, b) => (b.ageHours - b.slaHours) - (a.ageHours - a.slaHours));
     const onTimePct = measured ? Math.round(onTime / measured * 100) : null;
     const verdict = onTimePct === null ? 'NA'
       : onTimePct >= this.SPEED_FAST_PCT ? 'FAST'
       : onTimePct >= this.SPEED_OK_PCT ? 'WATCH' : 'SLOW';
-    return { measured, onTime, unmeasured, onTimePct, bySeverity, overdueOpen, verdict };
+    return { measured, onTime, unmeasured, onTimePct, byPriority, overdueOpen, verdict };
+  },
+
+  /* QA tab: where testing is stuck. Days are WIB. executionDate is the day of a case's last run, so a day's bar is
+     "cases last run that day", not every run ever made. */
+  qaStats(tcs: Tc[], bugs: Bug[], now = Date.now()){
+    const days = (d: string) => (now - new Date(d).getTime()) / 864e5;
+    const dayOf = (v: string) => (/^\d{4}-\d{2}-\d{2}$/.test(v) ? v : wibDay(v));
+    const retest = bugs.filter(b => this.WAITING_QA.includes(b.status)).map(b => {
+      const entered = (b.activity || []).filter((a: Rec) => a.to === b.status).pop();
+      const since: string = entered?.at || b.reportDate || '';
+      return { bug: b, since, ageDays: since ? days(since) : 0 };
+    }).sort((a, b) => b.ageDays - a.ageDays);
+
+    const ran = tcs.filter(t => t.status !== 'Open' && t.executionDate);
+    const trend = Array.from({ length: this.TREND_DAYS }, (_, i) => {
+      const day = wibToday(now - (this.TREND_DAYS - 1 - i) * 864e5);
+      const run = ran.filter(t => dayOf(t.executionDate) === day);
+      const passed = run.filter(t => t.status === 'Passed').length, failed = run.filter(t => t.status === 'Failed').length;
+      return { day, passed, failed, other: run.length - passed - failed, newBugs: bugs.filter(b => b.reportDate && dayOf(b.reportDate) === day).length };
+    });
+    const runs = (list: typeof trend) => list.reduce((s, d) => s + d.passed + d.failed + d.other, 0);
+
+    const byModule = new Map<string, { module: string; total: number; notRun: number; stale: number; lastRun: string }>();
+    tcs.forEach(t => {
+      const name = this.moduleOf(t);
+      const m = byModule.get(name) ?? { module: name, total: 0, notRun: 0, stale: 0, lastRun: '' };
+      byModule.set(name, m);
+      m.total++;
+      if (t.status === 'Open') m.notRun++;
+      else if (t.executionDate && days(t.executionDate) > this.STALE_DAYS) m.stale++;
+      if (t.executionDate && t.executionDate > m.lastRun) m.lastRun = t.executionDate;
+    });
+    const stale = [...byModule.values()].filter(m => m.notRun || m.stale)
+      .sort((a, b) => (b.notRun + b.stale) - (a.notRun + a.stale) || a.module.localeCompare(b.module));
+    return {
+      retest, retestLate: retest.filter(x => x.ageDays > this.RETEST_LATE_DAYS).length,
+      trend, runWeek: runs(trend.slice(-7)), runPrevWeek: runs(trend.slice(0, 7)), bugsWeek: trend.slice(-7).reduce((s, d) => s + d.newBugs, 0),
+      stale, notRun: stale.reduce((s, m) => s + m.notRun, 0), staleRun: stale.reduce((s, m) => s + m.stale, 0),
+    };
   },
 
   /* Plain-language lines for PM/BA — no QA jargon ("pass rate", "severity"). */

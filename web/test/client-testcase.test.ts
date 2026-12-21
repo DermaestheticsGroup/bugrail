@@ -3,7 +3,8 @@ import { connect } from '@tursodatabase/database';
 import { applyMigrations } from '../db/migrate';
 import { createClock } from '../lib/hlc';
 import { createBug, createFile, createTestcase, type Ctx } from '../lib/client/repo';
-import { bulkTestcaseDelete, bulkTestcaseStatus, countInFile, deleteFileCascade, duplicateTestcase, executeTestcase, fileShares, renameFile, saveTestcase, setFileShares, todayISO } from '../lib/client/files-testcase';
+import { bulkTestcaseDelete, bulkTestcaseStatus, countInFile, deleteFileCascade, duplicateTestcase, executeTestcase, fileShares, renameFile, saveTestcase, setFileShares } from '../lib/client/files-testcase';
+import { wibToday } from '../lib/domain/metrics';
 import { defaultTcUi, effectiveSelection, filterTestcases, paginate, sortColumn, uniqueValues } from '../lib/client/testcase-model';
 import { pullAll, pushOutbox, type Transport } from '../lib/sync/client';
 import { pull, push } from '../lib/sync/server';
@@ -107,10 +108,10 @@ describe('test cases', () => {
     const before = await local.get('SELECT status_hlc FROM testcases WHERE id = ?', r.id);
     await executeTestcase(ctx, String(r.id), { status: 'Failed', actual_result: ' boom ', evidence: ' http://x ' });
     const row = await local.get('SELECT * FROM testcases WHERE id = ?', r.id);
-    expect([row.status, row.actual_result, row.evidence, row.execution_date]).toEqual(['Failed', 'boom', 'http://x', todayISO()]);
+    expect([row.status, row.actual_result, row.evidence, row.execution_date]).toEqual(['Failed', 'boom', 'http://x', wibToday()]);
     expect(String(row.status_hlc) > String(before.status_hlc)).toBe(true);
     await executeTestcase(ctx, String(r.id), { status: 'Failed', actual_result: 'again', evidence: 'http://y' });
-    expect((await local.all("SELECT label FROM activity_log WHERE label LIKE '%(Run)%'")).length).toBe(1);
+    expect((await local.all("SELECT label FROM activity_log WHERE label LIKE '%(Run)%'")).length).toBe(2);
     await expect(executeTestcase(ctx, 'nope', { status: 'Open', actual_result: '', evidence: '' })).rejects.toThrow('No such test case');
   });
 

@@ -1,64 +1,43 @@
 'use client';
-// Dashboard, Summary, Report and Activity Log. Charts are plain SVG/CSS bars: no chart dependency, nothing to load offline.
+// Dashboard, Summary and Activity Log. Charts are plain SVG/CSS: no chart dependency, nothing to load offline.
 import { useMemo, useState } from 'react';
 import { ALL_WS } from '@/lib/client/nav';
 import {
-  FILE_SCOPE_SQL, actionGroupOf, bugCountsByFile, buildAnalysis, dashStats, defaultActivityUi, emptyRange, filterActivity, filterBugRange, filterTcs,
+  FILE_SCOPE_SQL, approvalBars, approvalCounts, bugCountsByFile, buildAnalysis, dashStats, defaultActivityUi, emptyRange, filterActivity, filterBugRange, filterTcs,
   formatDuration, moduleBars, toDomain, type Dom, type RangeFilter, type Rec,
 } from '@/lib/client/analytics';
-import { can } from '@/lib/domain/auth';
+import { DEFAULT_ROLES } from '@/lib/domain/auth';
+import type { Levels } from '@/lib/client/bug-model';
+import { userName } from '@/lib/domain/notifications';
 import { computeBugResolutionStats } from '@/lib/domain/status';
-import { ReportCalc } from '@/lib/domain/report';
 import { dailyStats, queueStats, sumDays, wibDay } from '@/lib/domain/metrics';
 import { RETURN_REASONS, type TcEvent } from '@/lib/domain/review';
 import { SLA_DAYS, slaStats } from '@/lib/domain/sla';
-import { coverageGaps, key as scopeKey, parseAreas, type ScopeItem } from '@/lib/domain/scope';
-import { newId, upsertRow } from '@/lib/client/repo';
 import { useApp } from './app-provider';
+import { Donut, Empty, Info, Loading, Modal, Pager, StackBars, StatCard } from './ds';
+import { useApprovalOn, useCan, useLevels } from './hooks';
 import { useLive } from './use-live';
 
-const scope = (ws: string) => (ws === ALL_WS ? { sql: 'file_id IN (SELECT id FROM files WHERE deleted_at IS NULL)', params: [] as string[] } : { sql: FILE_SCOPE_SQL, params: [ws, ws] });
+export const scope = (ws: string) => (ws === ALL_WS ? { sql: 'file_id IN (SELECT id FROM files WHERE deleted_at IS NULL)', params: [] as string[] } : { sql: FILE_SCOPE_SQL, params: [ws, ws] });
+export const filesSql = (ws: string) => `SELECT id, name, workspace_id, created_at FROM files WHERE deleted_at IS NULL AND ${ws === ALL_WS ? '1' : '(workspace_id = ? OR id IN (SELECT file_id FROM file_shares WHERE workspace_id = ? AND deleted_at IS NULL))'} ORDER BY rowid`;
 
-function useDomain(ws: string): Dom | null {
+export function useDomain(ws: string): (Dom & { levels: Levels; tcEvents: TcEvent[] }) | null {
   const s = scope(ws);
-  const files = useLive(`SELECT id, name, created_at FROM files WHERE deleted_at IS NULL AND ${ws === ALL_WS ? '1' : '(workspace_id = ? OR id IN (SELECT file_id FROM file_shares WHERE workspace_id = ? AND deleted_at IS NULL))'} ORDER BY rowid`, s.params);
+  const levels = useLevels();
+  const files = useLive(filesSql(ws), s.params);
   const tcs = useLive(`SELECT * FROM testcases WHERE deleted_at IS NULL AND (${s.sql})`, s.params);
   const bugs = useLive(`SELECT * FROM bugs WHERE deleted_at IS NULL AND (${s.sql})`, s.params);
   const events = useLive(`SELECT * FROM bug_events WHERE kind IN ('status','assignment') AND bug_id IN (SELECT id FROM bugs WHERE deleted_at IS NULL AND (${s.sql}))`, s.params);
-  return useMemo(() => (files && tcs && bugs && events ? toDomain(files, tcs, bugs, events) : null), [files, tcs, bugs, events]);
+  const tcEvents = useLive(`SELECT * FROM tc_events WHERE testcase_id IN (SELECT id FROM testcases WHERE deleted_at IS NULL AND (${s.sql}))`, s.params);
+  return useMemo(() => (files && tcs && bugs && events && tcEvents ? { ...toDomain(files, tcs, bugs, events, levels, tcEvents), levels, tcEvents: tcEvents as unknown as TcEvent[] } : null), [files, tcs, bugs, events, tcEvents, levels]);
 }
 
-const COLORS = { passed: '#1E9E6B', failed: '#D64550', other: '#8A93A6', crit: '#B0203A', high: '#D64550', med: '#D98A2B', low: '#4E88C7' };
+export const TC_COLORS = { Open: '#8A93A6', Passed: '#1E9E6B', Blocked: '#D98A2B', Failed: '#D64550', Retest: '#7B5FCB' };
+const APPROVAL = { approved: '#1E9E6B', rejected: '#D64550', pending: '#E0A526' };
+const PROGRESS_INFO = 'Progress = jumlah test case Passed ÷ total test case. Status Open, Blocked, Failed dan Retest belum dihitung selesai.';
 
-function Card({ label, value, sub, pct, testid }: { label: string; value: React.ReactNode; sub: string; pct: number; testid: string }) {
-  return (
-    <div data-testid={testid}>
-      <strong>{label}</strong> <span data-testid={`${testid}-value`}>{value}</span> <small>{sub}</small>
-      <div style={{ background: 'var(--rw-surface2)', borderRadius: 2, height: 4 }}><div style={{ width: `${Math.min(pct, 100)}%`, background: 'var(--rw-accent)', height: 4, borderRadius: 2 }} /></div>
-    </div>
-  );
-}
-
-function Bars({ rows, color }: { rows: { label: string; value: number }[]; color: string }) {
-  const max = Math.max(1, ...rows.map((r) => r.value));
-  return <div>{rows.map((r) => <div key={r.label}><span>{r.label}</span> <span style={{ display: 'inline-block', width: `${Math.round(r.value / max * 100)}%`, minWidth: 2, height: 8, borderRadius: 4, background: color }} /> {r.value}</div>)}</div>;
-}
-
-function Donut({ title, labels, counts, colors, testid }: { title: string; labels: string[]; counts: number[]; colors: string[]; testid: string }) {
-  const total = counts.reduce((a, b) => a + b, 0);
-  const R = 40, C = 2 * Math.PI * R;
-  let off = 0;
-  return (
-    <div data-testid={testid}>
-      <h4>{title}</h4>
-      <svg width="110" height="110" viewBox="0 0 110 110" role="img" aria-label={title}>
-        <circle cx="55" cy="55" r={R} fill="none" stroke="var(--rw-surface2)" strokeWidth="14" />
-        {total ? counts.map((n, i) => { const len = n / total * C; const el = <circle key={labels[i]} cx="55" cy="55" r={R} fill="none" stroke={colors[i]} strokeWidth="14" strokeDasharray={`${len} ${C - len}`} strokeDashoffset={-off} transform="rotate(-90 55 55)" />; off += len; return el; }) : null}
-        <text x="55" y="60" textAnchor="middle" fill="currentColor" fontWeight="600" fontSize="16">{total}</text>
-      </svg>
-      <ul>{labels.map((l, i) => <li key={l}><span style={{ color: colors[i] }}>●</span> {l}: {counts[i]} ({total ? Math.round(counts[i] / total * 1000) / 10 : 0}%)</li>)}</ul>
-    </div>
-  );
+function Head({ title, info, sub }: { title: string; info?: string; sub?: string }) {
+  return <div className="bl-section-head"><h2>{title}</h2>{sub ? <small>{sub}</small> : null}{info ? <Info>{info}</Info> : null}</div>;
 }
 
 function Filters({ f, setF, dom, withFile }: { f: RangeFilter; setF: (x: RangeFilter) => void; dom: Dom; withFile: boolean }) {
@@ -67,263 +46,200 @@ function Filters({ f, setF, dom, withFile }: { f: RangeFilter; setF: (x: RangeFi
   const set = (p: Partial<RangeFilter>) => setF({ ...f, ...p });
   return (
     <div role="search">
-      {withFile ? <select aria-label="File filter" value={f.fileId} onChange={(e) => set({ fileId: e.target.value })}><option value="">Semua file</option>{dom.files.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select> : null}
-      <select aria-label="Module filter" value={f.module} onChange={(e) => set({ module: e.target.value })}><option value="">Semua module</option>{mods.map((m) => <option key={m}>{m}</option>)}</select>
-      <select aria-label="Tester filter" value={f.tester} onChange={(e) => set({ tester: e.target.value })}><option value="">Semua tester</option>{testers.map((m) => <option key={m}>{m}</option>)}</select>
-      <input type="date" aria-label="Date from" value={f.dateFrom} onChange={(e) => set({ dateFrom: e.target.value })} />
-      <input type="date" aria-label="Date to" value={f.dateTo} onChange={(e) => set({ dateTo: e.target.value })} />
-      <button type="button" onClick={() => setF(emptyRange())}>Reset filters</button>
+      {withFile ? <select aria-label="Filter file" value={f.fileId} onChange={(e) => set({ fileId: e.target.value })}><option value="">Semua file</option>{dom.files.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select> : null}
+      <select aria-label="Filter module" value={f.module} onChange={(e) => set({ module: e.target.value })}><option value="">Semua module</option>{mods.map((m) => <option key={m}>{m}</option>)}</select>
+      <select aria-label="Filter tester" value={f.tester} onChange={(e) => set({ tester: e.target.value })}><option value="">Semua tester bug</option>{testers.map((m) => <option key={m} value={m}>{userName(m)}</option>)}</select>
+      {withFile ? <>
+        <input type="date" aria-label="Dari tanggal" value={f.dateFrom} max={f.dateTo || undefined} onChange={(e) => set({ dateFrom: e.target.value })} />
+        <input type="date" aria-label="Sampai tanggal" value={f.dateTo} min={f.dateFrom || undefined} onChange={(e) => set({ dateTo: e.target.value })} />
+      </> : null}
+      <button type="button" onClick={() => setF(emptyRange())}>Reset</button>
     </div>
   );
 }
 
-function Rollup({ tcs, bugs }: { tcs: Rec[]; bugs: Rec[] }) {
-  const s = dashStats(tcs, bugs);
+const rangeText = (f: RangeFilter) => (f.dateFrom || f.dateTo ? `${f.dateFrom || 'awal'} s/d ${f.dateTo || 'hari ini'}` : 'semua tanggal');
+
+function Rollup({ tcs, allTcs, bugs, levels, approval, range }: { tcs: Rec[]; allTcs: Rec[]; bugs: Rec[]; levels: Levels; approval: boolean; range: RangeFilter }) {
+  const s = dashStats(tcs, bugs, levels);
   const res = computeBugResolutionStats(bugs as never);
   const pct = (n: number) => (s.totalTC ? Math.round(n / s.totalTC * 1000) / 10 : 0);
   const passRate = s.totalTC ? Math.round(s.passed / s.totalTC * 100) : 0;
-  const sub = (n: number) => `${pct(n)}% dari total test case`;
+  const card = (testid: string, label: string, n: number, color: string) => <StatCard testid={testid} label={label} value={n} sub={`${pct(n)}% dari total test case`} pct={pct(n)} color={color} />;
   const bars = moduleBars(tcs);
+  // Decisions have their own date, so the execution-date filter must not hide them first.
+  const a = approvalCounts(allTcs, range.dateFrom, range.dateTo);
+  const aBars = approvalBars(allTcs);
+  const share = (n: number) => (a.ready ? Math.round(n / a.ready * 1000) / 10 : 0);
   return (
-    <div>
-      <h2>DASHBOARD</h2>
-      <Card testid="c-module" label="Total Module" value={s.totalModule} sub="100% dari keseluruhan" pct={100} />
-      <Card testid="c-tc" label="Total Test Case" value={s.totalTC} sub="100% dari keseluruhan" pct={100} />
-      <Card testid="c-open" label="Total Open" value={s.notrun} sub={sub(s.notrun)} pct={pct(s.notrun)} />
-      <Card testid="c-passed" label="Total Passed" value={s.passed} sub={sub(s.passed)} pct={pct(s.passed)} />
-      <Card testid="c-blocked" label="Total Blocked" value={s.blocked} sub={sub(s.blocked)} pct={pct(s.blocked)} />
-      <Card testid="c-failed" label="Total Failed" value={s.failed} sub={sub(s.failed)} pct={pct(s.failed)} />
-      <Card testid="c-retest" label="Total Retest" value={s.retest} sub={sub(s.retest)} pct={pct(s.retest)} />
-      <p data-testid="overall">Overall Test Case Progress: <b>{passRate}%</b> ({s.passed} / {s.totalTC} Passed)</p>
-      <h2>BUG REPORT SUMMARY</h2>
-      <Card testid="c-bug" label="Total Bug" value={s.totalBug} sub="100% dari keseluruhan bug" pct={100} />
-      <p data-testid="dev-time">Pengerjaan Developer: {formatDuration(res.avgHours)} (Open → Closed, dari {res.resolvedCount} bug terukur)</p>
-      <Donut testid="d-severity" title="Distribusi Severity" labels={['Critical', 'High', 'Medium', 'Low']} counts={[s.critical, s.high, s.medium, s.low]} colors={[COLORS.crit, COLORS.high, COLORS.med, COLORS.low]} />
-      <Donut testid="d-priority" title="Distribusi Priority" labels={['Urgent', 'High', 'Medium', 'Low']} counts={[s.urgent, s.prioHigh, s.prioMedium, s.prioLow]} colors={[COLORS.crit, COLORS.high, COLORS.med, COLORS.low]} />
-      <h3>Progress Testing per Module</h3>
-      <div data-testid="module-bars">
-        {bars.length ? bars.map((b) => (
-          <div key={b.module}>{b.module}: <span style={{ color: COLORS.passed }}>Passed {b.passed}</span>, <span style={{ color: COLORS.failed }}>Failed {b.failed}</span>, Lainnya (Open/Blocked/Retest) {b.other}</div>
-        )) : <p>Belum ada data</p>}
+    <>
+      <Head title="Test case" />
+      <div className="bl-grid">
+        <StatCard testid="c-module" label="Total Module" value={s.totalModule} />
+        <StatCard testid="c-tc" label="Total Test Case" value={s.totalTC} />
+        {card('c-open', 'Open', s.notrun, TC_COLORS.Open)}{card('c-passed', 'Passed', s.passed, TC_COLORS.Passed)}{card('c-blocked', 'Blocked', s.blocked, TC_COLORS.Blocked)}{card('c-failed', 'Failed', s.failed, TC_COLORS.Failed)}{card('c-retest', 'Retest', s.retest, TC_COLORS.Retest)}
       </div>
-    </div>
+      <div className="bl-card" data-testid="overall">
+        <div className="bl-section-head"><h3>Progress keseluruhan</h3><Info>{PROGRESS_INFO}</Info></div>
+        <p><b>{passRate}%</b> ({s.passed} dari {s.totalTC} Passed)</p>
+        <StackBars legend={[]} rows={[{ label: 'Semua status', parts: [{ label: 'Passed', value: s.passed, color: TC_COLORS.Passed }, { label: 'Failed', value: s.failed, color: TC_COLORS.Failed }, { label: 'Blocked', value: s.blocked, color: TC_COLORS.Blocked }, { label: 'Retest', value: s.retest, color: TC_COLORS.Retest }, { label: 'Open', value: s.notrun, color: TC_COLORS.Open }] }]} />
+      </div>
+      <div className="bl-card bl-block" data-testid="module-bars">
+        <h3>Progress testing per module</h3>
+        {bars.length ? <StackBars legend={[{ label: 'Passed', color: TC_COLORS.Passed }, { label: 'Failed', color: TC_COLORS.Failed }, { label: 'Open / Blocked / Retest', color: TC_COLORS.Open }]}
+          rows={bars.map((b) => ({ label: b.module, parts: [{ label: 'Passed', value: b.passed, color: TC_COLORS.Passed }, { label: 'Failed', value: b.failed, color: TC_COLORS.Failed }, { label: 'Lainnya', value: b.other, color: TC_COLORS.Open }] }))} /> : <Empty>Belum ada data.</Empty>}
+      </div>
+      {approval ? (
+        <div data-testid="approval-summary">
+          <Head title="Approval" sub={rangeText(range)} info={`Dari ${a.ready} test case. Belum di-approval = Passed yang belum di-approve atau di-reject. Rentang tanggal memakai tanggal keputusan.`} />
+          <div className="bl-grid">
+            <StatCard testid="c-approved" label="Approved" value={a.approved} sub={`${share(a.approved)}%`} pct={share(a.approved)} color={APPROVAL.approved} />
+            <StatCard testid="c-rejected" label="Rejected / dikembalikan" value={a.rejected} sub={`${share(a.rejected)}%`} pct={share(a.rejected)} color={APPROVAL.rejected} />
+            <StatCard testid="c-pending" label="Belum di-approval" value={a.pending} sub={`${share(a.pending)}%`} pct={share(a.pending)} color={APPROVAL.pending} />
+          </div>
+          {aBars.length ? <div className="bl-card"><h3>Approval per module</h3><StackBars legend={[{ label: 'Approved', color: APPROVAL.approved }, { label: 'Rejected', color: APPROVAL.rejected }, { label: 'Belum', color: APPROVAL.pending }]}
+            rows={aBars.map((m) => ({ label: m.module, parts: [{ label: 'Approved', value: m.approved, color: APPROVAL.approved }, { label: 'Rejected', value: m.rejected, color: APPROVAL.rejected }, { label: 'Belum', value: m.pending, color: APPROVAL.pending }] }))} /></div> : null}
+        </div>
+      ) : null}
+      <Head title="Bug report" />
+      <div className="bl-grid">
+        <StatCard testid="c-bug" label="Total Bug" value={s.totalBug} />
+        <StatCard testid="dev-time" label="Rata-rata pengerjaan developer" value={formatDuration(res.avgHours)} sub={`Open sampai Closed, dari ${res.resolvedCount} bug terukur`} />
+      </div>
+      <div className="bl-grid-2">
+        <Donut testid="d-severity" title="Severity" unit="bug" {...s.severity} />
+        <Donut testid="d-priority" title="Priority" unit="bug" {...s.priority} />
+      </div>
+    </>
   );
 }
 
 export function Dashboard({ ws }: { ws: string }) {
   const dom = useDomain(ws);
+  const approval = useApprovalOn(ws);
   const [f, setF] = useState(emptyRange);
-  if (!dom) return <p>Loading…</p>;
+  if (!dom) return <Loading />;
   // Dashboard has no file or date filters in the legacy page: module and tester only.
-  const tcs = filterTcs(dom.tcs, { ...f, fileId: '', dateFrom: '', dateTo: '' });
-  const bugs = filterBugRange(dom.bugs, { ...f, fileId: '', dateFrom: '', dateTo: '' });
+  const tcs = filterTcs(dom.tcs, f);
   return (
     <section>
-      <Filters f={f} setF={(x) => setF({ ...x, fileId: '', dateFrom: '', dateTo: '' })} dom={dom} withFile={false} />
-      <Rollup tcs={tcs} bugs={bugs} />
+      <Filters f={f} setF={setF} dom={dom} withFile={false} />
+      <Rollup tcs={tcs} allTcs={tcs} bugs={filterBugRange(dom.bugs, f)} levels={dom.levels} approval={approval} range={f} />
     </section>
   );
 }
 
 export function Summary({ ws }: { ws: string }) {
   const dom = useDomain(ws);
+  const approval = useApprovalOn(ws);
   const [f, setF] = useState(emptyRange);
-  if (!dom) return <p>Loading…</p>;
-  const tcs = filterTcs(dom.tcs, f);
-  const bugs = filterBugRange(dom.bugs, f);
+  const inScope = useMemo(() => (dom ? filterTcs(dom.tcs, { ...f, dateFrom: '', dateTo: '' }) : []), [dom, f]);
+  if (!dom) return <Loading />;
+  const tcs = filterTcs(dom.tcs, f), bugs = filterBugRange(dom.bugs, f);
   const a = buildAnalysis(tcs, bugs, computeBugResolutionStats(bugs as never));
-  const perFile = bugCountsByFile(dom.bugs, dom.files, f);
+  const perFile = bugCountsByFile(dom.bugs, dom.files, f), max = Math.max(1, ...perFile.map((r) => r.count));
   return (
     <section>
+      <div className="bl-toolbar"><span className="push" /><button type="button" onClick={() => window.print()}>Print / simpan PDF</button></div>
       <Filters f={f} setF={setF} dom={dom} withFile />
-      <Rollup tcs={tcs} bugs={bugs} />
-      <ReviewThroughput ws={ws} tcIds={filterTcs(dom.tcs, { ...f, dateFrom: '', dateTo: '' }).map((t) => String(t.id))} from={f.dateFrom} to={f.dateTo} />
-      {perFile.length ? <div data-testid="bug-per-file"><h3>Bug per File</h3><Bars rows={perFile.map((r) => ({ label: r.name, value: r.count }))} color={COLORS.failed} /></div> : null}
-      <h3>Analisa</h3>
-      <ul data-testid="findings">{a.findings.map((x, i) => <li key={i}>{x}</li>)}</ul>
-      <h3>Rekomendasi</h3>
-      <ul data-testid="recommendations">{a.recommendations.map((x, i) => <li key={i}>{x}</li>)}</ul>
-      <button type="button" onClick={() => window.print()}>Print / Save as PDF</button>
+      <Rollup tcs={tcs} allTcs={inScope} bugs={bugs} levels={dom.levels} approval={approval} range={f} />
+      {perFile.length ? <div className="bl-card" data-testid="bug-per-file"><h3>Bug per file</h3>{perFile.map((r) => (
+        <div className="bl-bar-row" key={r.name}><span className="bl-bar-label">{r.name}</span><span className="bl-bar"><span style={{ width: `${(r.count / max) * 100}%`, background: TC_COLORS.Failed }} /></span><span className="bl-bar-n">{r.count}</span></div>
+      ))}</div> : null}
+      {approval ? <ReviewThroughput events={dom.tcEvents} tcs={inScope} from={f.dateFrom} to={f.dateTo} /> : null}
+      <div className="bl-grid-2">
+        <div className="bl-card"><h3>Analisa</h3><ul data-testid="findings">{a.findings.map((x) => <li key={x}>{x}</li>)}</ul></div>
+        <div className="bl-card"><h3>Rekomendasi</h3><ul data-testid="recommendations">{a.recommendations.map((x) => <li key={x}>{x}</li>)}</ul></div>
+      </div>
     </section>
   );
 }
 
 /* Validation throughput from tc_events only (lib/domain/metrics.ts): per WIB day, distinct test cases submitted by the
    vendor and decided by internal QA, plus whose court every case is in now. Without a date range it shows the last 14 days. */
-function ReviewThroughput({ ws, tcIds, from, to }: { ws: string; tcIds: string[]; from: string; to: string }) {
-  const s = scope(ws);
-  const rows = useLive(`SELECT * FROM tc_events WHERE testcase_id IN (SELECT id FROM testcases WHERE deleted_at IS NULL AND (${s.sql}))`, s.params);
-  const today = wibDay(new Date().toISOString());
-  const end = to || today;
+function ReviewThroughput({ events, tcs, from, to }: { events: TcEvent[]; tcs: Rec[]; from: string; to: string }) {
+  const end = to || wibDay(new Date().toISOString());
   const start = from || new Date(Date.parse(`${end}T00:00:00Z`) - 13 * 864e5).toISOString().slice(0, 10);
   const { days, q, sla } = useMemo(() => {
-    const ids = new Set(tcIds);
-    const ev = ((rows ?? []) as unknown as TcEvent[]).filter((e) => ids.has(e.testcase_id));
+    const tcIds = tcs.map((t) => String(t.id)), ids = new Set(tcIds);
+    const ev = events.filter((e) => ids.has(e.testcase_id));
     const by = new Map<string, TcEvent[]>();
-    for (const e of ev) by.set(e.testcase_id, [...(by.get(e.testcase_id) ?? []), e]);
+    for (const e of ev) { const l = by.get(e.testcase_id); if (l) l.push(e); else by.set(e.testcase_id, [e]); }
     return { days: dailyStats(ev, start, end), q: queueStats(tcIds, ev), sla: slaStats([...by.values()], new Date().toISOString()) };
-  }, [rows, tcIds, start, end]);
-  if (!rows) return null;
-  const t = sumDays(days);
-  const n = days.length || 1;
+  }, [events, tcs, start, end]);
+  const t = sumDays(days), n = days.length || 1;
   return (
     <div data-testid="review-throughput">
-      <h3>Validasi QA ({start} s/d {end}, WIB)</h3>
-      <p data-testid="review-avg">Rata-rata per hari: {(t.approved / n).toFixed(1)} approved, {(t.returned / n).toFixed(1)} dikembalikan, {(t.submitted / n).toFixed(1)} dikirim vendor</p>
-      <p data-testid="review-queue">Bola di vendor: {q.vendor} · di Internal QA: {q.internal} · selesai: {q.done} (dari {q.total})</p>
-      <p data-testid="review-sla">SLA (hari kerja): Internal QA {SLA_DAYS.internal} hari — {sla.internal.overdue} dari {sla.internal.open} terlambat, rata-rata {sla.internal.avgDays} hari ·
-        Vendor {SLA_DAYS.vendor} hari — {sla.vendor.overdue} dari {sla.vendor.open} terlambat, rata-rata {sla.vendor.avgDays} hari</p>
-      {Object.keys(q.reasons).length ? <p>Alasan dikembalikan (masih terbuka): {Object.entries(q.reasons).map(([k, v]) => `${RETURN_REASONS.find((r) => r.code === k)?.label ?? k} (${v})`).join(', ')}</p> : null}
-      <table data-testid="review-days">
-        <thead><tr><th>Tanggal</th><th>Dikirim vendor</th><th>Approved</th><th>Dikembalikan</th><th>Rejected</th></tr></thead>
-        <tbody>{days.map((d) => <tr key={d.day}><td>{d.day}{d.migrated ? ' *' : ''}</td><td>{d.submitted}</td><td>{d.approved}</td><td>{d.returned}</td><td>{d.rejected}</td></tr>)}</tbody>
-      </table>
-      {days.some((d) => d.migrated) ? <small>* sebagian data hari ini hasil migrasi dari sistem lama (perkiraan).</small> : null}
+      <Head title="Validasi QA" sub={`${start} s/d ${end}, WIB`} />
+      <div className="bl-grid">
+        <StatCard label="Bola di vendor" value={q.vendor} sub={`${sla.vendor.overdue} dari ${sla.vendor.open} lewat SLA ${SLA_DAYS.vendor} hari kerja`} />
+        <StatCard label="Bola di Internal QA" value={q.internal} sub={`${sla.internal.overdue} dari ${sla.internal.open} lewat SLA ${SLA_DAYS.internal} hari kerja`} />
+        <StatCard label="Selesai" value={q.done} sub={`dari ${q.total} test case`} />
+        <StatCard testid="review-avg" label="Approved per hari" value={(t.approved / n).toFixed(1)} sub={`${(t.returned / n).toFixed(1)} dikembalikan, ${(t.submitted / n).toFixed(1)} dikirim`} />
+      </div>
+      {Object.keys(q.reasons).length ? <p>Alasan dikembalikan yang masih terbuka: {Object.entries(q.reasons).map(([k, v]) => `${RETURN_REASONS.find((r) => r.code === k)?.label ?? k} (${v})`).join(', ')}</p> : null}
+      <details><summary>Rincian per hari</summary>
+        <div className="bl-scroll"><table data-testid="review-days">
+          <thead><tr><th>Tanggal</th><th>Dikirim vendor</th><th>Approved</th><th>Dikembalikan</th><th>Rejected</th></tr></thead>
+          <tbody>{days.map((d) => <tr key={d.day}><td>{d.day}{d.migrated ? ' *' : ''}</td><td className="num">{d.submitted}</td><td className="num">{d.approved}</td><td className="num">{d.returned}</td><td className="num">{d.rejected}</td></tr>)}</tbody>
+        </table></div>
+        {days.some((d) => d.migrated) ? <small>* sebagian data hari ini hasil migrasi dari sistem lama (perkiraan).</small> : null}
+      </details>
     </div>
   );
 }
 
-// Expected modules and coverage areas for one test file. Kept by PM/BA or internal QA; the vendor is measured against it.
-function ScopeEditor({ fileId, rows }: { fileId: string; rows: Rec[] }) {
+const GROUPS = [['auth', 'Login/Logout'], ['testcase', 'Test Case'], ['bugreport', 'Bug Report'], ['file', 'File'], ['master', 'Master Data'], ['usermanagement', 'User Management'], ['other', 'Lainnya']];
+const readEvidence = (v: unknown): { from?: string; to?: string } | null => { try { return v ? JSON.parse(String(v)) : null; } catch { return null; } };
+const Links = ({ text }: { text?: string }) => <>{text ? text.split('\n').map((l) => <div key={l}>{/^https?:\/\//i.test(l) ? <a href={l} target="_blank" rel="noopener noreferrer">{l}</a> : l}</div>) : '-'}</>;
+
+export function Activity() {
   const app = useApp();
-  const role = app.config!.me.role;
-  const perms = app.config!.rolePermissions;
-  const [m, setM] = useState('');
-  const [areas, setAreas] = useState('');
-  const [err, setErr] = useState<string | null>(null);
-  if (!can({ role }, 'report', perms) && !can({ role }, 'testcase_approve', perms)) return null;
-  const save = async (id: string | null, patch: Rec) => {
-    setErr(null);
-    try { await upsertRow(app.ctx!, 'scope_items', id ?? newId('scope'), { file_id: fileId, ...patch }); } catch (e) { setErr((e as Error).message); }
-  };
-  return (
-    <details data-testid="scope-editor">
-      <summary>Scope yang diharapkan ({rows.length} module)</summary>
-      {err ? <p role="alert">{err}</p> : null}
-      <ul>{rows.map((r) => <li key={String(r.id)}>{String(r.module)}{r.areas ? ` — ${String(r.areas)}` : ''} <button type="button" onClick={() => void save(String(r.id), { deleted_at: new Date().toISOString() })}>Hapus</button></li>)}</ul>
-      <form onSubmit={(e) => { e.preventDefault(); if (m.trim()) void save(null, { module: m.trim(), areas: areas.trim() }).then(() => { setM(''); setAreas(''); }); }}>
-        <input aria-label="Scope module" placeholder="Module, mis. Campaign" value={m} onChange={(e) => setM(e.target.value)} />
-        <input aria-label="Scope areas" placeholder="Area wajib, pisah koma: validasi, kalkulasi harga, jurnal" value={areas} onChange={(e) => setAreas(e.target.value)} />
-        <button type="submit">Tambah</button>
-      </form>
-    </details>
-  );
-}
-
-const VERDICT: Record<string, string> = { GO: 'GO', CONDITIONAL: 'CONDITIONAL GO', NO_GO: 'NO GO', EMPTY: 'BELUM BISA DINILAI', INCOMPLETE: 'BELUM LENGKAP', UNRATED: 'BELUM DINILAI' };
-
-export function Report({ ws }: { ws: string }) {
-  const dom = useDomain(ws);
-  const [fileId, setFileId] = useState('');
-  const [module, setModule] = useState('');
-  const sc = scope(ws);
-  const scopeRows = useLive(`SELECT * FROM scope_items WHERE deleted_at IS NULL AND (${sc.sql}) ORDER BY rowid`, sc.params);
-  if (!dom) return <p>Loading…</p>;
-  const opts = ReportCalc.scopeOptions(dom.tcs, dom.bugs, dom.files, { fileId, module });
-  const inScope = (x: Rec) => (!fileId || x.fileId === fileId) && (!module || ReportCalc.moduleOf(x) === module);
-  const tcs = dom.tcs.filter(inScope);
-  const bugs = dom.bugs.filter(inScope);
-  const expected: ScopeItem[] = (scopeRows ?? []).filter((r) => (!fileId || r.file_id === fileId) && (!module || scopeKey(r.module) === scopeKey(module)))
-    .map((r) => ({ module: String(r.module ?? ''), areas: parseAreas(r.areas) }));
-  const gaps = coverageGaps(expected, tcs);
-  const g = ReportCalc.goLive(tcs, bugs, expected.map((x) => x.module));
-  const r = ReportCalc.reopenStats(bugs);
-  const s = ReportCalc.speedStats(bugs);
-  const biz = ReportCalc.businessSummary(g, r, s);
-  const fix = ReportCalc.mustFix(g);
-  const codeOf = (b: Rec) => b.code || b.id;
-  return (
-    <section>
-      <div role="search">
-        <select aria-label="Round filter" value={fileId} onChange={(e) => setFileId(e.target.value)}>
-          <option value="">Semua round ({opts.allRoundsCount})</option>
-          {opts.rounds.map((x) => <option key={x.id} value={x.id} disabled={x.disabled}>{x.name} ({x.count}){x.why ? ` — ${x.why}` : ''}</option>)}
-        </select>
-        <select aria-label="Module filter" value={module} onChange={(e) => setModule(e.target.value)}>
-          <option value="">Semua module ({opts.allModulesCount})</option>
-          {opts.modules.map((x) => <option key={x.name} value={x.name} disabled={x.disabled}>{x.name} ({x.count}){x.why ? ` — ${x.why}` : ''}</option>)}
-        </select>
-      </div>
-      <h2 data-testid="verdict" data-verdict={g.verdict}>{VERDICT[g.verdict ?? ''] ?? g.verdict}</h2>
-      <p data-testid="verdict-text">{biz.verdictText}</p>
-      {g.reason ? <p data-testid="reason">{g.reason}</p> : null}
-      <p data-testid="pass-rate">Pass rate: {g.passRate === null ? '—' : `${g.passRate}%`} ({g.passed} / {g.executed} dieksekusi, {g.total} total)</p>
-      {gaps.length ? <div data-testid="scope-gaps"><h3>Cakupan belum lengkap</h3><ul>{gaps.map((x) => <li key={x.module}>
-        <strong>{x.module}</strong>: {x.noTests ? 'belum ada test case' : `belum ada test untuk ${x.missingAreas.join(', ')}`}
-      </li>)}</ul></div> : null}
-      {fileId ? <ScopeEditor fileId={fileId} rows={(scopeRows ?? []).filter((r) => r.file_id === fileId)} /> : null}
-      {fix.items.length ? <div data-testid="must-fix"><h3>Harus selesai sebelum go-live</h3><ul>{fix.items.map((x, i) => <li key={i}>{x}</li>)}</ul>{fix.more ? <p>… dan {fix.more} lainnya</p> : null}</div> : null}
-      <h3>Per module</h3>
-      <table data-testid="module-table">
-        <thead><tr><th>Module</th><th>Vonis</th><th>Pass rate</th><th>Passed</th><th>Blocked</th><th>Belum jalan</th><th>Critical terbuka</th><th>High terbuka</th></tr></thead>
-        <tbody>{g.modules.map((m: Rec) => (
-          <tr key={m.module} data-verdict={m.verdict}><td>{m.module}</td><td>{VERDICT[m.verdict]}</td><td>{m.passRate === null ? '—' : `${m.passRate}%`}</td><td>{m.passed}/{m.total}</td><td>{m.blocked}</td><td>{m.notRun}</td><td>{m.openCritical.length}</td><td>{m.openHigh.length}</td></tr>
-        ))}</tbody>
-      </table>
-      <h3>Ringkasan untuk PM &amp; BA</h3>
-      <ul data-testid="business-points">{biz.points.map((x: string, i: number) => <li key={i}>{x}</li>)}</ul>
-      <h3>Langkah berikutnya</h3>
-      <ul>{biz.nextSteps.map((x: string, i: number) => <li key={i}>{x}</li>)}</ul>
-      <h3>Bug yang dibuka kembali</h3>
-      <p data-testid="reopen-total">{r.rows.length} bug, total {r.totalReopens} kali</p>
-      <ul>{r.rows.map((x: Rec) => <li key={x.bug.id}>{codeOf(x.bug)} — {x.bug.title} ({x.count}x){x.lastNote ? `: ${x.lastNote}` : ''}</li>)}</ul>
-      <h3>Kecepatan perbaikan</h3>
-      <p data-testid="speed">{s.verdict === 'NA' ? 'Belum ada bug Closed yang terukur.' : `${s.onTimePct}% sesuai target (${s.onTime}/${s.measured})`}{s.unmeasured ? `, ${s.unmeasured} tidak terukur` : ''}</p>
-      <ul>{s.overdueOpen.map((o: Rec) => <li key={o.bug.id}>{codeOf(o.bug)} {o.bug.severity} terbuka {formatDuration(o.ageHours)} (target {formatDuration(o.slaHours)})</li>)}</ul>
-      <button type="button" onClick={() => window.print()}>Print / Save as PDF</button>
-    </section>
-  );
-}
-
-export function Activity({ ws }: { ws: string }) {
-  const app = useApp();
+  const c = useCan();
   const [ui, setUi] = useState(defaultActivityUi);
   const [open, setOpen] = useState<string | null>(null);
   const rows = useLive('SELECT * FROM activity_log ORDER BY ts DESC');
-  const wsRows = useLive('SELECT id, name FROM workspaces');
-  if (!app.config) return null;
-  if (!can({ role: app.config.me.role }, 'activitylog', app.config.rolePermissions)) return <p data-testid="no-access">Anda tidak punya akses ke halaman ini.</p>;
-  const wsName = (id: unknown) => (!id ? '(Semua / Shared)' : String((wsRows ?? []).find((w) => w.id === id)?.name ?? app.config!.workspaces.find((w) => w.id === id)?.name ?? '(workspace dihapus)'));
-  const all = rows ?? [];
-  const list = filterActivity(all, ui, wsName);
-  const pages = Math.max(1, Math.ceil(list.length / ui.pageSize));
-  const page = Math.min(ui.page, pages);
+  if (!c.can('activitylog')) return <Empty testid="no-access">Anda tidak punya akses ke halaman ini.</Empty>;
+  if (!rows) return <Loading />;
+  const { workspaces, roles } = app.config!;
+  const wsName = (id: unknown) => (!id ? 'Semua / Shared' : workspaces.find((w) => w.id === id)?.name ?? 'workspace dihapus');
+  const roleName = (v: unknown) => (v === 'admin' ? 'Admin' : [...roles, ...DEFAULT_ROLES].find((r) => r.value === v)?.label ?? String(v || '-'));
+  const list = filterActivity(rows, ui, wsName);
+  const pages = Math.max(1, Math.ceil(list.length / ui.pageSize)), page = Math.min(ui.page, pages);
   const shown = list.slice((page - 1) * ui.pageSize, page * ui.pageSize);
-  const users = [...new Set(all.map((e) => String(e.actor_email ?? '')).filter(Boolean))].sort();
+  const users = [...new Set(rows.map((e) => String(e.actor_email ?? '')).filter(Boolean))].sort();
   const set = (p: Partial<typeof ui>) => setUi((u) => ({ ...u, ...p, page: 'page' in p ? p.page! : 1 }));
-  const detail = open ? all.find((e) => e.id === open) : null;
-  void ws;
+  const at = (v: unknown) => new Date(String(v)).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' });
+  const detail = open ? rows.find((e) => e.id === open) : null, evidence = readEvidence(detail?.evidence);
   return (
     <section>
       <div role="search">
-        <input aria-label="Search" value={ui.search} onChange={(e) => set({ search: e.target.value })} />
-        <select aria-label="User filter" value={ui.user} onChange={(e) => set({ user: e.target.value })}><option value="">Semua user</option>{users.map((u) => <option key={u}>{u}</option>)}</select>
-        <select aria-label="Action filter" value={ui.group} onChange={(e) => set({ group: e.target.value })}>
-          <option value="">Semua aksi</option>
-          {[['auth', 'Login/Logout'], ['testcase', 'Test Case'], ['bugreport', 'Bug Report'], ['file', 'File'], ['usermanagement', 'User Management'], ['other', 'Lainnya']].map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-        </select>
+        <input type="search" aria-label="Cari aktivitas" placeholder="Cari aktivitas…" value={ui.search} onChange={(e) => set({ search: e.target.value })} />
+        <select aria-label="Filter user" value={ui.user} onChange={(e) => set({ user: e.target.value })}><option value="">Semua user</option>{users.map((u) => <option key={u} value={u}>{userName(u)}</option>)}</select>
+        <select aria-label="Filter aksi" value={ui.group} onChange={(e) => set({ group: e.target.value })}><option value="">Semua aksi</option>{GROUPS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
       </div>
-      {list.length === 0 ? <p data-testid="activity-empty">Belum ada aktivitas.</p> : (
-        <table data-testid="activity-table">
-          <thead><tr><th>Waktu</th><th>User</th><th>Role</th><th>Workspace</th><th>Aksi</th><th>Keterangan</th></tr></thead>
-          <tbody>{shown.map((e) => (
-            <tr key={String(e.id)} tabIndex={0} onClick={() => setOpen(String(e.id))} onKeyDown={(k) => { if (k.key === 'Enter' || k.key === ' ') { k.preventDefault(); setOpen(String(e.id)); } }} style={{ cursor: 'pointer' }}>
-              <td>{new Date(String(e.ts)).toLocaleString()}</td><td>{String(e.actor_email ?? '-')}</td><td>{String(e.actor_role ?? '-')}</td><td>{wsName(e.workspace_id)}</td><td>{String(e.action)}</td><td>{String(e.label)}</td>
-            </tr>
-          ))}</tbody>
-        </table>
+      {list.length === 0 ? <Empty testid="activity-empty">Belum ada aktivitas.</Empty> : (
+        <>
+          <div className="bl-scroll"><table data-testid="activity-table">
+            <thead><tr><th>Waktu</th><th>User</th><th>Role</th><th>Workspace</th><th>Keterangan</th></tr></thead>
+            <tbody>{shown.map((e) => (
+              <tr key={String(e.id)} tabIndex={0} onClick={() => setOpen(String(e.id))} onKeyDown={(k) => { if (k.key === 'Enter' || k.key === ' ') { k.preventDefault(); setOpen(String(e.id)); } }} style={{ cursor: 'pointer' }}>
+                <td style={{ whiteSpace: 'nowrap' }}>{at(e.ts)}</td><td title={String(e.actor_email ?? '')}>{userName(e.actor_email) || '-'}</td><td>{roleName(e.actor_role)}</td><td>{wsName(e.workspace_id)}</td><td className="clip">{String(e.label)}</td>
+              </tr>
+            ))}</tbody>
+          </table></div>
+          <Pager page={page} pages={pages} info={`Menampilkan ${shown.length} dari ${list.length} aktivitas`} onPage={(p) => set({ page: p })} />
+        </>
       )}
-      <p data-testid="activity-info">Menampilkan {shown.length} dari {list.length} aktivitas</p>
-      <button type="button" disabled={page <= 1} onClick={() => set({ page: page - 1 })}>Prev</button> {page} / {pages}{' '}
-      <button type="button" disabled={page >= pages} onClick={() => set({ page: page + 1 })}>Next</button>
       {detail ? (
-        <dialog open aria-label="Activity detail">
-          <p><b>{String(detail.action)}</b> ({actionGroupOf(String(detail.action))})</p>
-          <p>{String(detail.label)}</p><p>{String(detail.actor_email)} · {String(detail.actor_role)} · {wsName(detail.workspace_id)}</p><p>{new Date(String(detail.ts)).toLocaleString()}</p>
-          <button type="button" onClick={() => setOpen(null)}>Close</button>
-        </dialog>
+        <Modal title="Detail aktivitas" kind="detail" onClose={() => setOpen(null)}>
+          <dl className="bl-props">
+            <dt>Keterangan</dt><dd className="bl-text">{String(detail.label)}</dd><dt>User</dt><dd>{String(detail.actor_email || '-')}</dd><dt>Role</dt><dd>{roleName(detail.actor_role)}</dd>
+            <dt>Workspace</dt><dd>{wsName(detail.workspace_id)}</dd><dt>Waktu</dt><dd>{at(detail.ts)}</dd>
+            {evidence ? <><dt>Evidence lama</dt><dd><Links text={evidence.from} /></dd><dt>Evidence baru</dt><dd><Links text={evidence.to} /></dd></> : null}
+          </dl>
+        </Modal>
       ) : null}
     </section>
   );
 }
-

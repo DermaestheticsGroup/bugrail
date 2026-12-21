@@ -18,22 +18,29 @@ export const PERMISSION_KEYS: { key: string; label: string }[] = [
   { key: 'dashboard', label: 'Dashboard (lihat)' },
   { key: 'summary', label: 'Summary (lihat)' },
   { key: 'report', label: 'Report Go-Live (lihat & export)' },
+  { key: 'reportqa', label: 'Report QA (lihat aktivitas QA per hari)' },
   { key: 'testcase_create', label: 'Test Case — Tambah' },
   { key: 'testcase_read', label: 'Test Case — Lihat' },
   { key: 'testcase_update', label: 'Test Case — Edit' },
   { key: 'testcase_delete', label: 'Test Case — Hapus' },
   { key: 'testcase_approve', label: 'Test Case — Validasi hasil (Approve / Kembalikan ke vendor / Reject)' },
   { key: 'testcase_fileShare', label: 'Test Case — Share File antar Workspace' },
+  { key: 'testcase_import', label: 'Test Case — Import' },
+  { key: 'testcase_export', label: 'Test Case — Export' },
   { key: 'activitylog', label: 'Activity Log (lihat)' },
   { key: 'bugreport_fileCreate', label: 'Bug Report — Buat File' },
   { key: 'bugreport_create', label: 'Bug Report — Tambah' },
   { key: 'bugreport_read', label: 'Bug Report — Lihat' },
   { key: 'bugreport_update', label: 'Bug Report — Edit (semua field)' },
-  { key: 'bugreport_updateStatusPriority', label: 'Bug Report — Edit Status/Priority saja' },
+  { key: 'bugreport_updateStatusPriority', label: 'Bug Report — Edit Status saja' },
+  { key: 'bugreport_priority', label: 'Bug Report — Ubah Priority & Due Date (tanpa ini keduanya terkunci; tanpa Edit = hanya keduanya yang bisa diubah)' },
   { key: 'bugreport_delete', label: 'Bug Report — Hapus' },
-  { key: 'bugreport_board', label: 'Bug Report — Board (drag & drop)' },
-  { key: 'bugreport_statusQA', label: 'Bug Report — Status QA (hanya dari Retest ke Open/Blocked/Resolved/Closed, wajib keterangan)' },
-  { key: 'master', label: 'Master — Status Bug Report' },
+  { key: 'bugreport_import', label: 'Bug Report — Import' },
+  { key: 'bugreport_export', label: 'Bug Report — Export' },
+  { key: 'bugreport_board', label: 'Bug Report — Board drag & drop ubah status (tanpa ini Board hanya bisa dilihat)' },
+  { key: 'bugreport_close', label: 'Bug Report — Ubah status ke Closed' },
+  { key: 'bugreport_statusQA', label: 'Bug Report — Status QA (hanya dari Retest ke Open/Blocked/Resolved/Closed/Rejected, wajib keterangan)' },
+  { key: 'master', label: 'Master — Status Bug Report, Severity & Priority' },
   { key: 'usermanagement', label: 'User Management — Daftar User' },
   { key: 'settings', label: 'Settings' }
 ];
@@ -41,11 +48,11 @@ export const PERMISSION_KEYS: { key: string; label: string }[] = [
 /* Seed permissions per role. Admin is always full-access and never goes through this
    matrix (see can, hardcoded to avoid self-lockout). */
 export const DEFAULT_ROLE_PERMISSIONS: RolePermissions = {
-  pm_ba: { dashboard: true, summary: true, report: true, bugreport_read: true, bugreport_updateStatusPriority: true },
-  qa_internal: { testcase_create: true, testcase_read: true, testcase_update: true, testcase_approve: true, testcase_fileShare: true, bugreport_fileCreate: true, bugreport_create: true, bugreport_read: true, bugreport_update: true, bugreport_statusQA: true },
+  pm_ba: { dashboard: true, summary: true, report: true, reportqa: true, bugreport_read: true, bugreport_priority: true, bugreport_export: true },
+  qa_internal: { reportqa: true, testcase_import: true, testcase_export: true, bugreport_close: true, bugreport_import: true, bugreport_export: true, testcase_create: true, testcase_read: true, testcase_update: true, testcase_approve: true, testcase_fileShare: true, bugreport_fileCreate: true, bugreport_create: true, bugreport_read: true, bugreport_update: true, bugreport_statusQA: true },
   // The vendor writes and runs tests and fixes bugs; verifying a fix (moving a bug out of Retest) is internal QA's call,
   // so the seed no longer grants bugreport_statusQA. Reviews (testcase_approve) are never a vendor permission.
-  qa_vendor: { testcase_create: true, testcase_read: true, testcase_update: true, bugreport_read: true, bugreport_update: true, bugreport_board: true },
+  qa_vendor: { reportqa: true, testcase_import: true, testcase_export: true, bugreport_close: true, bugreport_export: true, testcase_create: true, testcase_read: true, testcase_update: true, bugreport_read: true, bugreport_update: true, bugreport_board: true },
   user_umum: { testcase_read: true, bugreport_read: true }
 };
 
