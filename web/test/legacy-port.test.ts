@@ -6,6 +6,7 @@ import * as XLSX from 'xlsx';
 import { applyMigrations } from '../db/migrate';
 import { createClock } from '../lib/hlc';
 import * as A from '../lib/server/admin';
+import { adminJson } from '../lib/server/admin-http';
 import { buildConfig, markNotifSeen } from '../lib/server/config';
 import { pullAll } from '../lib/sync/client';
 import { push, pull } from '../lib/sync/server';
@@ -244,4 +245,8 @@ describe('bug import', () => {
   test('export names carry workspace, file, kind and the WIB day', () => {
     expect(exportFileName('Esteh/POS', '', 'BugReport', 'xlsx', Date.parse('2026-03-05T18:00:00Z'))).toBe('Esteh-POS_Semua File_BugReport_2026-03-06.xlsx');
   });
+});
+
+test('admin answers are never cached', () => {
+  expect([adminJson([]).headers.get('Cache-Control'), adminJson({ error: 'x' }, 409).headers.get('Cache-Control'), adminJson({}, 409).status]).toEqual(['no-store', 'no-store', 409]);
 });
