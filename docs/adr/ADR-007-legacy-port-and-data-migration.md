@@ -32,7 +32,7 @@ The legacy app (`qa-app/` on MongoDB) kept changing after `web/` was planned: ap
 |---|---|---|
 | Vendor role | default permissions do not include QA status moves | as in the legacy defaults |
 | Saved role permissions | a saved role replaces the default one whole | an unticked box must stay unticked |
-| Linked auto-pass | needs an attachment on the status change; without one the test case stays exactly as it is, even if it has old evidence | old evidence of a Failed case shows the failure, not the fix |
+| Linked auto-pass | needs an attachment on the status change; without one the test case stays exactly as it is, even if it has old evidence. While another linked bug is open, neither status nor evidence changes; a Closed attachment replaces the evidence only when none is open | old evidence of a Failed case shows the failure, not the fix, and one fixed bug does not explain a case that still fails because of another |
 | Level rename and delete | admin role only | bugs store the level's name, and only an admin has every bug that uses it |
 | Go-live gate | keyed on the severity's code, not its name | renaming a level must not change the verdict |
 | Go-Live report | offers "all rounds" as well as one file | the legacy page forced a file choice |
@@ -73,7 +73,7 @@ Simpler, but turns an offline title edit into a rejected write. Rejected.
 
 | Defect | Where | Now |
 |---|---|---|
-| Bulk priority left the due date empty, so the bug was never overdue | legacy | filled from the SLA |
+| Bulk priority and bug import left the due date empty, so the bug was never overdue | legacy | filled from the SLA |
 | Dates taken in UTC: work before 07:00 WIB counted as the day before | both | WIB everywhere |
 | Hyperlinked evidence cells lost their address on import | legacy | the address is kept |
 | Duplicate record numbers | legacy | renumbered |

@@ -4,7 +4,7 @@ import * as XLSX from 'xlsx';
 import type { Row } from '../db-types';
 import { can, type RolePermissions } from '../domain/auth';
 import { BUG_FORM, BUG_TITLE_MAX } from '../domain/forms';
-import { resolveLevel } from '../domain/levels';
+import { resolveLevel, suggestDue } from '../domain/levels';
 import type { StatusDef } from '../domain/status';
 import { textToStepsHtml } from '../domain/steps';
 import { tcPrefill, type Levels } from './bug-model';
@@ -58,6 +58,7 @@ export function planBugImport(rows: BugSheetRow[], c: BugImportCtx): BugImportPl
   const seen = new Set(c.bugs.filter((b) => b.file_id === c.fileId).map((b) => dupKey(b.test_case_id, b.module, b.title)));
   const plan: BugImportPlan = { add: [], same: 0, failed: 0, errors: [] };
   const bad: { sheet: string; row: number; why: string }[] = [], notes = new Set<string>(), unknownTc = new Set<string>();
+  const reportDate = new Date().toISOString();
   const midSeverity = c.levels.severity.find((l) => l.code === 'MEDIUM') ?? c.levels.severity[Math.floor(c.levels.severity.length / 2)];
 
   for (const { sheet, row, sheetModule, f } of rows) {
@@ -92,6 +93,7 @@ export function planBugImport(rows: BugSheetRow[], c: BugImportCtx): BugImportPl
     if (wanted && wanted.code !== status) notes.add(`Status selain ${c.statuses[0]?.name ?? 'Open'} diabaikan: bug baru selalu mulai dari status pertama.`);
     const priority = allow('bugreport_priority') ? resolveLevel(c.levels.priority, f.priority)?.name ?? '' : '';
     if (f.priority && !priority) notes.add(allow('bugreport_priority') ? 'Priority yang tidak ada di master dikosongkan.' : 'Priority dikosongkan: diisi oleh PM.');
+    const due = suggestDue(c.levels.priority, priority, reportDate);
     const severity = (f.severity && resolveLevel(c.levels.severity, f.severity)?.name) || midSeverity?.name || '';
     const assignee = f.assignee ? c.users.find((u) => norm(u) === norm(f.assignee)) ?? '' : '';
     if (f.assignee && !assignee) notes.add(`Assign ke "${f.assignee}" tidak dikenal, dikosongkan.`);
@@ -99,11 +101,11 @@ export function planBugImport(rows: BugSheetRow[], c: BugImportCtx): BugImportPl
     plan.add.push({
       file_id: c.fileId, test_case_id: tc ? tc.id : null, module: bugModule, title, actual_result: actual, description: f.description ?? '',
       steps: ownSteps ? textToStepsHtml(ownSteps) : text(tc?.steps), expected_result: ownExpected || p?.expected_result || '',
-      severity, priority, status_code: status, tester: f.tester || c.email, assignee,
+      severity, priority, status_code: status, report_date: reportDate, tester: f.tester || c.email, assignee,
       environment: f.environment ?? '', platform: BUG_FORM.PLATFORMS.find((x) => norm(x) === norm(f.platform)) ?? '', browser: f.browser ?? '', device: f.device ?? '', build_version: f.build ?? '',
       attachments: f.attachments || p?.attachments || '',
       extra: JSON.stringify({ os: f.os ?? '', scenario: f.scenario || p?.scenario || '', preconditions: f.preconditions || p?.preconditions || '', testData: f.testData || p?.test_data || '',
-        useTcSteps: !!(tc && !ownSteps && text(tc.steps)), useTcExpected: !!(tc && !ownExpected && p?.expected_result) }),
+        useTcSteps: !!(tc && !ownSteps && text(tc.steps)), useTcExpected: !!(tc && !ownExpected && p?.expected_result), ...(due ? { dueDate: due, dueDateBy: c.email } : {}) }),
     });
   }
 
@@ -121,7 +123,7 @@ export async function importBugs(ctx: Ctx, workspaceId: string | null, plan: Bug
   const done: string[] = [];
   try {
     for (const b of plan.add) {
-      const row = await upsertRow(ctx, 'bugs', newId('bug'), { ...b, report_date: new Date().toISOString() });
+      const row = await upsertRow(ctx, 'bugs', newId('bug'), b);
       done.push(String(row.id));
       if (b.assignee) await addEvent(ctx, String(row.id), 'assignment', { assignee: b.assignee, email: ctx.email });
     }

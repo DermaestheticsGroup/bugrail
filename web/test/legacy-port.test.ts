@@ -1,6 +1,6 @@
 // Behaviour ported from the legacy app after the first cutover plan: SLA levels, close permission, priority lock, linked test
 // cases, review switch, roles, bell position, Report QA, QA report and bug import.
-import { beforeEach, describe, expect, test } from 'bun:test';
+import { beforeEach, describe, expect, setSystemTime, test } from 'bun:test';
 import { connect } from '@tursodatabase/database';
 import * as XLSX from 'xlsx';
 import { applyMigrations } from '../db/migrate';
@@ -90,6 +90,16 @@ describe('server rules', () => {
     expect(await bugStatus('b3')).toBe('RESOLVED');
     expect(await tcState('t2')).toEqual(before);
     expect(await autoRows()).toBe(0);
+  });
+
+  test('closing one bug with an attachment while another is open changes neither the status nor the evidence', async () => {
+    const before = await tcState('t1');
+    expect((await moveTo(USERS.alice, 'b1', 't1', 'CLOSED', 'http://proof-b1')).rejected).toEqual([]);
+    expect(await bugStatus('b1')).toBe('CLOSED');
+    expect(await tcState('t1')).toEqual(before);
+    expect(await autoRows()).toBe(0);
+    await moveTo(USERS.alice, 'b2', 't1', 'CLOSED', 'http://proof-b2');
+    expect((await tcState('t1')).slice(0, 2)).toEqual(['Passed', 'http://proof-b2']);
   });
 
   test('closing a bug linked to a test case the author cannot see closes only the bug; a share makes it visible', async () => {
@@ -330,6 +340,23 @@ describe('bug import', () => {
     // the same file again adds nothing
     const again = planBugImport(parseBugSheets(sheet([['Test Case ID', 'Module', 'Bug Title'], ['LOG-0001', 'Login', ' login  page returns 500']])), { ...base, bugs: [b] });
     expect([again.add.length, again.same]).toEqual([0, 1]);
+  });
+  test('an imported priority sets the due date from the stored report date; no priority, no due date', async () => {
+    const rows = parseBugSheets(sheet([['Bug Title', 'Actual Result', 'Priority'], ['urgent one', 'x', 'Urgent'], ['plain one', 'x', '']]));
+    try {
+      setSystemTime(new Date('2026-03-05T18:00:00.000Z'));
+      const plan = planBugImport(rows, { ...base, role: 'admin' });
+      setSystemTime(new Date('2026-03-05T18:10:00.000Z'));
+      await importBugs({ ...ctx, role: 'admin' }, 'ws-a', plan);
+    } finally { setSystemTime(); }
+    const get = async (title: string) => (await db.get('SELECT * FROM bugs WHERE title = ?', title)) as Row;
+    const urgent = await get('urgent one');
+    expect([urgent.priority, urgent.report_date]).toEqual(['Urgent', '2026-03-05T18:00:00.000Z']);
+    expect(readExtra(urgent)).toMatchObject({ dueDate: '2026-03-07T01:00', dueDateBy: 'qa@x.test' }); // 24 hours later, in WIB
+    expect(readExtra(await get('plain one')).dueDate ?? '').toBe('');
+    // a role that may not set priority imports neither
+    const [row] = planBugImport(rows, base).add;
+    expect([row.priority, readExtra(row).dueDate ?? '']).toEqual(['', '']);
   });
   test('a hyperlinked cell keeps its address, not only its caption', () => {
     const ws = XLSX.utils.aoa_to_sheet([['Evidence'], ['Bukti 1']]);

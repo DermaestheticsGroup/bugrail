@@ -1,8 +1,8 @@
 /* A bug moved to Resolved or Closed passes its linked test case, once no other bug on that test case is still open.
    The attachment given with the move is the proof of the fix: it becomes the test case's evidence (a Closed attachment
-   replaces it even when the case already passed). Without an attachment the test case stays exactly as it is: its old
-   evidence usually shows the failure. Decided on the server because whoever moves the bug often may not edit test cases,
-   and because two devices closing two bugs of one case must agree on who was last. */
+   replaces it even when the case already passed). While another bug is open, neither status nor evidence changes.
+   Without an attachment the test case stays exactly as it is: its old evidence usually shows the failure.
+   Decided on the server because whoever moves the bug often may not edit test cases, and because two devices closing two bugs of one case must agree on who was last. */
 import type { Row, Tx } from '../db-types';
 import { wibToday } from '../domain/metrics';
 
@@ -20,8 +20,9 @@ export async function passLinkedTestCase(tx: Tx, event: Row, author: { email: st
   if (!tc || !(await visible(tc.file_id))) return seq;
 
   const open = await tx.get("SELECT 1 AS x FROM bugs WHERE test_case_id = ? AND deleted_at IS NULL AND COALESCE(status_code, '') NOT IN ('RESOLVED', 'CLOSED', 'REJECTED') LIMIT 1", tc.id);
+  if (open) return seq;
   const old = text(tc.evidence);
-  const passes = tc.status !== 'Passed' && !open;
+  const passes = tc.status !== 'Passed';
   const evidence = passes || event.to_status === 'CLOSED' ? proof : old;
   if (!passes && evidence === old) return seq;
 
