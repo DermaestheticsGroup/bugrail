@@ -8,6 +8,7 @@ import { closeLocalDb, hasLocalData, openLocalDb, outboxSize, requestPersistence
 import { SyncEngine, type SyncState } from '@/lib/client/sync-engine';
 import { cookieTransport } from '@/lib/client/transport';
 import type { Ctx } from '@/lib/client/repo';
+import { confirmSheet, toast } from './ds';
 
 export type Phase = 'booting' | 'ready' | 'anon' | 'error';
 export interface AppValue {
@@ -193,6 +194,7 @@ export default function AppProvider({ children }: { children: React.ReactNode })
 }
 
 // Exposed for the login page: wipe the previous user's local data when a different user signs in.
-export function prepareLoginFor(userId: string, confirmFn: (m: string) => boolean = (m) => confirm(m)): Promise<boolean> {
-  return switchUser(userId, { previous: previousUser(), open: openLocalDb, outboxSize: (db) => outboxSize(db as Db), close: closeLocalDb, wipe: wipeLocalDb, confirm: confirmFn, alert: (m) => alert(m), remember: rememberUser });
+export function prepareLoginFor(userId: string): Promise<boolean> {
+  const ask = (message: string) => confirmSheet({ title: 'Ganti user di browser ini?', message, confirmLabel: 'Lanjut dan hapus', destructive: true });
+  return switchUser(userId, { previous: previousUser(), open: openLocalDb, outboxSize: (db) => outboxSize(db as Db), close: closeLocalDb, wipe: wipeLocalDb, confirm: ask, alert: (m) => toast('error', m), remember: rememberUser });
 }

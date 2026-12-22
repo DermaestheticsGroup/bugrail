@@ -14,6 +14,7 @@ import { dailyStats, queueStats, sumDays, wibDay } from '@/lib/domain/metrics';
 import { RETURN_REASONS, type TcEvent } from '@/lib/domain/review';
 import { SLA_DAYS, slaStats } from '@/lib/domain/sla';
 import { useApp } from './app-provider';
+import { DateField, FilterBar, SearchField, Select, TableScroll, tip } from './controls';
 import { Donut, Empty, Info, Loading, Modal, Pager, StackBars, StatCard } from './ds';
 import { useApprovalOn, useCan, useLevels } from './hooks';
 import { useLive } from './use-live';
@@ -45,16 +46,16 @@ function Filters({ f, setF, dom, withFile }: { f: RangeFilter; setF: (x: RangeFi
   const testers = [...new Set(dom.bugs.map((b) => b.tester).filter(Boolean))].sort();
   const set = (p: Partial<RangeFilter>) => setF({ ...f, ...p });
   return (
-    <div role="search">
-      {withFile ? <select aria-label="Filter file" value={f.fileId} onChange={(e) => set({ fileId: e.target.value })}><option value="">Semua file</option>{dom.files.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select> : null}
-      <select aria-label="Filter module" value={f.module} onChange={(e) => set({ module: e.target.value })}><option value="">Semua module</option>{mods.map((m) => <option key={m}>{m}</option>)}</select>
-      <select aria-label="Filter tester" value={f.tester} onChange={(e) => set({ tester: e.target.value })}><option value="">Semua tester bug</option>{testers.map((m) => <option key={m} value={m}>{userName(m)}</option>)}</select>
+    <FilterBar>
+      {withFile ? <Select aria-label="Filter file" value={f.fileId} onChange={(e) => set({ fileId: e.target.value })}><option value="">Semua file</option>{dom.files.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</Select> : null}
+      <Select aria-label="Filter module" value={f.module} onChange={(e) => set({ module: e.target.value })}><option value="">Semua module</option>{mods.map((m) => <option key={m}>{m}</option>)}</Select>
+      <Select aria-label="Filter tester" value={f.tester} onChange={(e) => set({ tester: e.target.value })}><option value="">Semua tester bug</option>{testers.map((m) => <option key={m} value={m}>{userName(m)}</option>)}</Select>
       {withFile ? <>
-        <input type="date" aria-label="Dari tanggal" value={f.dateFrom} max={f.dateTo || undefined} onChange={(e) => set({ dateFrom: e.target.value })} />
-        <input type="date" aria-label="Sampai tanggal" value={f.dateTo} min={f.dateFrom || undefined} onChange={(e) => set({ dateTo: e.target.value })} />
+        <DateField aria-label="Dari tanggal" value={f.dateFrom} max={f.dateTo || undefined} onChange={(e) => set({ dateFrom: e.target.value })} />
+        <DateField aria-label="Sampai tanggal" value={f.dateTo} min={f.dateFrom || undefined} onChange={(e) => set({ dateTo: e.target.value })} />
       </> : null}
       <button type="button" onClick={() => setF(emptyRange())}>Reset</button>
-    </div>
+    </FilterBar>
   );
 }
 
@@ -179,10 +180,10 @@ function ReviewThroughput({ events, tcs, from, to }: { events: TcEvent[]; tcs: R
       </div>
       {Object.keys(q.reasons).length ? <p>Alasan dikembalikan yang masih terbuka: {Object.entries(q.reasons).map(([k, v]) => `${RETURN_REASONS.find((r) => r.code === k)?.label ?? k} (${v})`).join(', ')}</p> : null}
       <details><summary>Rincian per hari</summary>
-        <div className="bl-scroll"><table data-testid="review-days">
+        <TableScroll><table data-testid="review-days">
           <thead><tr><th>Tanggal</th><th>Dikirim vendor</th><th>Approved</th><th>Dikembalikan</th><th>Rejected</th></tr></thead>
           <tbody>{days.map((d) => <tr key={d.day}><td>{d.day}{d.migrated ? ' *' : ''}</td><td className="num">{d.submitted}</td><td className="num">{d.approved}</td><td className="num">{d.returned}</td><td className="num">{d.rejected}</td></tr>)}</tbody>
-        </table></div>
+        </table></TableScroll>
         {days.some((d) => d.migrated) ? <small>* sebagian data hari ini hasil migrasi dari sistem lama (perkiraan).</small> : null}
       </details>
     </div>
@@ -213,21 +214,21 @@ export function Activity() {
   const detail = open ? rows.find((e) => e.id === open) : null, evidence = readEvidence(detail?.evidence);
   return (
     <section>
-      <div role="search">
-        <input type="search" aria-label="Cari aktivitas" placeholder="Cari aktivitas…" value={ui.search} onChange={(e) => set({ search: e.target.value })} />
-        <select aria-label="Filter user" value={ui.user} onChange={(e) => set({ user: e.target.value })}><option value="">Semua user</option>{users.map((u) => <option key={u} value={u}>{userName(u)}</option>)}</select>
-        <select aria-label="Filter aksi" value={ui.group} onChange={(e) => set({ group: e.target.value })}><option value="">Semua aksi</option>{GROUPS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
-      </div>
+      <FilterBar>
+        <SearchField aria-label="Cari aktivitas" placeholder="Cari aktivitas…" value={ui.search} onChange={(e) => set({ search: e.target.value })} />
+        <Select aria-label="Filter user" value={ui.user} onChange={(e) => set({ user: e.target.value })}><option value="">Semua user</option>{users.map((u) => <option key={u} value={u}>{userName(u)}</option>)}</Select>
+        <Select aria-label="Filter aksi" value={ui.group} onChange={(e) => set({ group: e.target.value })}><option value="">Semua aksi</option>{GROUPS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</Select>
+      </FilterBar>
       {list.length === 0 ? <Empty testid="activity-empty">Belum ada aktivitas.</Empty> : (
         <>
-          <div className="bl-scroll"><table data-testid="activity-table">
+          <TableScroll><table data-testid="activity-table">
             <thead><tr><th>Waktu</th><th>User</th><th>Role</th><th>Workspace</th><th>Keterangan</th></tr></thead>
             <tbody>{shown.map((e) => (
               <tr key={String(e.id)} tabIndex={0} onClick={() => setOpen(String(e.id))} onKeyDown={(k) => { if (k.key === 'Enter' || k.key === ' ') { k.preventDefault(); setOpen(String(e.id)); } }} style={{ cursor: 'pointer' }}>
-                <td style={{ whiteSpace: 'nowrap' }}>{at(e.ts)}</td><td title={String(e.actor_email ?? '')}>{userName(e.actor_email) || '-'}</td><td>{roleName(e.actor_role)}</td><td>{wsName(e.workspace_id)}</td><td className="clip">{String(e.label)}</td>
+                <td style={{ whiteSpace: 'nowrap' }}>{at(e.ts)}</td><td {...tip(String(e.actor_email ?? ''))}>{userName(e.actor_email) || '-'}</td><td>{roleName(e.actor_role)}</td><td>{wsName(e.workspace_id)}</td><td className="clip">{String(e.label)}</td>
               </tr>
             ))}</tbody>
-          </table></div>
+          </table></TableScroll>
           <Pager page={page} pages={pages} info={`Menampilkan ${shown.length} dari ${list.length} aktivitas`} onPage={(p) => set({ page: p })} />
         </>
       )}

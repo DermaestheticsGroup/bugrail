@@ -47,7 +47,7 @@ export type SwitchDeps = {
   outboxSize(db: unknown): Promise<number>;
   close(userId: string): Promise<void>;
   wipe(userId: string): Promise<void>;
-  confirm(message: string): boolean;
+  confirm(message: string): boolean | Promise<boolean>;
   alert(message: string): void;
   remember(userId: string): void;
 };
@@ -58,13 +58,13 @@ export async function switchUser(userId: string, d: SwitchDeps): Promise<boolean
   if (prev && prev !== userId) {
     try {
       const n = await d.outboxSize(await d.open(prev));
-      if (n > 0 && !d.confirm(`${n} change(s) by the previous user were never sent and will be lost. Continue?`)) return false;
+      if (n > 0 && !(await d.confirm(`${n} perubahan milik user sebelumnya belum terkirim dan akan hilang.`))) return false;
     } catch { /* an unreadable database has nothing worth warning about */ }
     try {
       await d.close(prev);
       await d.wipe(prev);
     } catch (e) {
-      d.alert(`The previous user's data could not be removed: ${(e as Error).message}`);
+      d.alert(`Data user sebelumnya tidak bisa dihapus dari browser ini: ${(e as Error).message}`);
       return false;
     }
   }

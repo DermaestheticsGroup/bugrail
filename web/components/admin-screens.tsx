@@ -6,6 +6,7 @@ import { useEffect, useState } from 'react';
 import { AdminError, addCustomField, deleteStatus, removeCustomField, saveStatus } from '@/lib/client/admin-model';
 import { DEFAULT_ROLE_PERMISSIONS, PERMISSION_KEYS, type RolePermissions } from '@/lib/domain/auth';
 import { useApp } from './app-provider';
+import { ColorField, NumberField, SearchField, Select, TableScroll } from './controls';
 import { Avatar, Empty, Loading, Modal, StatusBadge, confirmDelete, toast } from './ds';
 import { useCan, useMaster, useRun } from './hooks';
 import { useLive } from './use-live';
@@ -53,7 +54,7 @@ export function MasterStatus() {
     <section>
       {err ? <p role="alert">{err}</p> : null}
       <div className="bl-toolbar"><span className="push" /><button type="button" className="primary" onClick={() => edit({ code: null, name: '', color: '#2563EB', order: list.length + 1 })}>+ Status</button></div>
-      <div className="bl-scroll"><table data-testid="status-table">
+      <TableScroll><table data-testid="status-table">
         <thead><tr><th>Urutan</th><th>Status</th><th>Kode</th><th><span hidden>Aksi</span></th></tr></thead>
         <tbody>{list.map((s) => (
           <tr key={s.code} data-code={s.code}>
@@ -64,13 +65,13 @@ export function MasterStatus() {
             </div></td>
           </tr>
         ))}</tbody>
-      </table></div>
+      </table></TableScroll>
       {form ? (
         <Modal title={form.code ? 'Edit status' : 'Tambah status'} onClose={() => setForm(null)}>
           <form className="bl-form" aria-label="Status form" onSubmit={submit}>
             <label className="full">Nama status *<input aria-label="Nama Status" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} autoFocus />{fields.name ? <span role="alert" data-error="name">{fields.name}</span> : null}</label>
-            <label>Warna label<input type="color" aria-label="Warna Label" value={form.color} onChange={(e) => setForm({ ...form, color: e.target.value })} />{fields.color ? <span role="alert" data-error="color">{fields.color}</span> : null}</label>
-            <label>Urutan<input aria-label="Urutan" type="number" value={form.order} onChange={(e) => setForm({ ...form, order: Number(e.target.value) })} /></label>
+            <label>Warna label<ColorField aria-label="Warna Label" value={form.color} onChange={(e) => setForm({ ...form, color: e.target.value })} />{fields.color ? <span role="alert" data-error="color">{fields.color}</span> : null}</label>
+            <label>Urutan<NumberField aria-label="Urutan" value={form.order} onChange={(e) => setForm({ ...form, order: Number(e.target.value) })} /></label>
             <footer><button type="button" onClick={() => setForm(null)}>Batal</button><button type="submit">Simpan</button></footer>
           </form>
         </Modal>
@@ -108,7 +109,7 @@ export function Settings() {
       </div>
       <div className="bl-card">
         <h3>Tema di browser ini</h3>
-        <select aria-label="Theme" value={theme} onChange={(e) => pickTheme(e.target.value)}><option value="light">Terang</option><option value="dark">Gelap</option></select>
+        <Select aria-label="Theme" value={theme} onChange={(e) => pickTheme(e.target.value)}><option value="light">Terang</option><option value="dark">Gelap</option></Select>
       </div>
       {c.isAdmin ? (
         <form className="bl-card" aria-label="Gemini key" onSubmit={(e) => { e.preventDefault(); void run(async () => { const r = await admin('PUT', '/api/admin/settings', { geminiApiKey: key.trim() }); if (!r.ok) throw new Error(r.error); setKey(''); }, 'API key disimpan di server.'); }}>
@@ -156,10 +157,10 @@ export function Users() {
     <section>
       {form ? null : alert}{loadErr ? <p role="alert">{loadErr}</p> : null}
       <div className="bl-toolbar">
-        <input type="search" aria-label="Cari user" placeholder="Cari user…" value={query} onChange={(e) => setQuery(e.target.value)} /><span className="push" />
+        <SearchField aria-label="Cari user" placeholder="Cari user…" value={query} onChange={(e) => setQuery(e.target.value)} /><span className="push" />
         <button type="button" className="primary" onClick={() => setForm({ id: null, email: '', name: '', role: cfg.roles[0]?.value ?? 'qa_internal', workspaceIds: [], password: '' })}>+ User</button>
       </div>
-      <div className="bl-scroll"><table data-testid="user-table">
+      <TableScroll><table data-testid="user-table">
         <thead><tr><th>User</th><th>Role</th><th>Workspace</th><th><span hidden>Aksi</span></th></tr></thead>
         <tbody>{shown.map((u) => (
           <tr key={u.id} data-email={u.email}>
@@ -171,16 +172,16 @@ export function Users() {
             </div></td>
           </tr>
         ))}</tbody>
-      </table></div>
+      </table></TableScroll>
       {form ? (
         <Modal title={form.id ? 'Edit user' : 'Tambah user'} onClose={() => setForm(null)}>
           <form className="bl-form" aria-label="User form" onSubmit={(e) => void submit(e)}>
             {alert}
             <label>Email *<input aria-label="Email" type="email" required disabled={!!form.id} value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} /></label>
             <label>Nama<input aria-label="Nama" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></label>
-            <label>Role<select aria-label="Role" value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })}>
+            <label>Role<Select aria-label="Role" value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })}>
               <option value="admin">Admin</option>{cfg.roles.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
-            </select></label>
+            </Select></label>
             <label>Password{form.id ? '' : ' *'}<input aria-label="Password" type="password" autoComplete="new-password" required={!form.id} value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} />{form.id ? <small className="hint">Kosongkan bila tidak diubah.</small> : null}</label>
             <fieldset className="full"><legend>Workspace</legend>{cfg.workspaces.map((w) => (
               <label key={w.id}><input type="checkbox" checked={form.workspaceIds.includes(w.id)} onChange={(e) => setForm({ ...form, workspaceIds: e.target.checked ? [...form.workspaceIds, w.id] : form.workspaceIds.filter((x) => x !== w.id) })} /> {w.name}</label>
@@ -218,7 +219,7 @@ export function Roles() {
         <button type="button" onClick={() => setForm({ value: null, code: '', label: '' })}>+ Role</button>
         <button type="button" className="primary" disabled={!draft} onClick={() => void call('PUT', '/api/admin/roles', perms, 'Izin disimpan.').then((ok) => { if (ok) setDraft(null); })}>Simpan izin</button>
       </div>
-      <div className="bl-scroll"><table data-testid="role-matrix">
+      <TableScroll wide><table data-testid="role-matrix">
         <thead><tr><th>Izin</th>{cfg.roles.map((r) => (
           <th key={r.value} data-role={r.value}>{r.label}
             <div className="bl-row-actions">
@@ -231,7 +232,7 @@ export function Roles() {
             <td key={r.value}><input type="checkbox" aria-label={`${r.value} ${k.key}`} checked={!!perms[r.value]?.[k.key]} onChange={(e) => toggle(r.value, k.key, e.target.checked)} /></td>
           ))}</tr>
         ))}</tbody>
-      </table></div>
+      </table></TableScroll>
       {form ? (
         <Modal title={form.value ? 'Ubah nama role' : 'Tambah role'} onClose={() => setForm(null)}>
           <form className="bl-form" aria-label="Role form" onSubmit={(e) => void submit(e)}>
@@ -261,7 +262,7 @@ export function Workspaces() {
     <section>
       {form ? null : alert}
       <div className="bl-toolbar"><span className="push" /><button type="button" className="primary" onClick={() => setForm({ id: null, name: '', approval: true })}>+ Workspace</button></div>
-      <div className="bl-scroll"><table data-testid="workspace-list">
+      <TableScroll><table data-testid="workspace-list">
         <thead><tr><th>Workspace</th><th>Approval test case</th><th><span hidden>Aksi</span></th></tr></thead>
         <tbody>{app.config!.workspaces.map((w) => (
           <tr key={w.id} data-ws={w.name}>
@@ -272,7 +273,7 @@ export function Workspaces() {
             </div></td>
           </tr>
         ))}</tbody>
-      </table></div>
+      </table></TableScroll>
       {form ? (
         <Modal title={form.id ? 'Edit workspace' : 'Tambah workspace'} onClose={() => setForm(null)}>
           <form className="bl-form" aria-label="Workspace form" onSubmit={(e) => void submit(e)}>

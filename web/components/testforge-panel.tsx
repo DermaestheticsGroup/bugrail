@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { MAX_IMAGES, TESTFORGE_FIELDS, generate, saveStaged, validateGenerate, type Staged } from '@/lib/client/ai-tools';
 import { useApp } from './app-provider';
+import { FileButton } from './controls';
 import { Modal } from './ds';
 
 const readImage = (f: File) => new Promise<string>((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result)); r.onerror = () => no(new Error('Gagal membaca gambar.')); r.readAsDataURL(f); });
@@ -19,9 +20,9 @@ export default function TestforgePanel({ fileId, onClose, onSaved }: { fileId: s
   const [err, setErr] = useState<string | null>(null);
   const guard = async (fn: () => Promise<void>) => { setErr(null); setBusy(true); try { await fn(); } catch (e) { setErr((e as Error).message); } finally { setBusy(false); } };
 
-  const addImages = (files: FileList | null) => guard(async () => {
+  const addImages = (files: File[]) => guard(async () => {
     const next = [...images];
-    for (const f of Array.from(files ?? [])) {
+    for (const f of files) {
       if (next.length >= MAX_IMAGES) throw new Error(`Maksimal ${MAX_IMAGES} screenshot per generate.`);
       next.push(await readImage(f));
     }
@@ -48,7 +49,7 @@ export default function TestforgePanel({ fileId, onClose, onSaved }: { fileId: s
           <p>{(['brs', 'screenshot', 'text'] as const).map((m) => <button key={m} type="button" aria-pressed={mode === m} onClick={() => setMode(m)}>{m === 'brs' ? 'BRS' : m === 'text' ? 'Free Text' : 'Screenshot'}</button>)}</p>
           {mode === 'screenshot' ? (
             <div>
-              <input type="file" aria-label="Screenshots" accept="image/*" multiple onChange={(e) => { void addImages(e.target.files); e.target.value = ''; }} />
+              <FileButton label="Screenshots" accept="image/*" multiple onFiles={(f) => void addImages(f)}>Pilih gambar</FileButton>
               <p data-testid="tf-images">{images.length} gambar</p>
               {images.map((src, i) => <span key={i}><img src={src} alt={`Screenshot ${i + 1}`} width={60} /><button type="button" onClick={() => setImages(images.filter((_, j) => j !== i))}>Hapus</button></span>)}
             </div>

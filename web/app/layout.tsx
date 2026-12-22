@@ -10,8 +10,12 @@ import './styles/ds.css';
 import './styles/rewind.css';
 import './globals.css';
 import './styles/screens.css';
+import './styles/controls.css';
 import './print.css';
+import type { Viewport } from 'next';
 import SwRegister from './sw-register';
+
+export const viewport: Viewport = { width: 'device-width', initialScale: 1, viewportFit: 'cover' };
 
 // Restores the Settings theme (qa_theme) before first paint; styles/rewind.css swaps the --rw-* tokens on html[data-theme=dark].
 const themeScript = "try{document.documentElement.dataset.theme=localStorage.getItem('qa_theme')||'light'}catch(e){}";
