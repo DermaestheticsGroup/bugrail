@@ -33,8 +33,9 @@ export default function ReportQa({ ws }: { ws: string }) {
   const sc = scope(ws);
   const files = useLive(filesSql(ws), sc.params);
   const log = useLive(`SELECT ts, actor_email, label, workspace_id FROM activity_log WHERE ${ws === ALL_WS ? '1' : 'workspace_id = ?'} ORDER BY ts`, ws === ALL_WS ? [] : [ws]);
-  const tcs = useLive(`SELECT code, scenario AS title, module, file_id AS fileId, status FROM testcases WHERE deleted_at IS NULL AND (${sc.sql})`, sc.params);
-  const bugs = useLive(`SELECT code, title, module, file_id AS fileId FROM bugs WHERE deleted_at IS NULL AND (${sc.sql})`, sc.params);
+  const wsId = '(SELECT f.workspace_id FROM files f WHERE f.id = file_id) AS workspaceId';
+  const tcs = useLive(`SELECT id, ${wsId}, code, scenario AS title, module, file_id AS fileId, status FROM testcases WHERE deleted_at IS NULL AND (${sc.sql})`, sc.params);
+  const bugs = useLive(`SELECT id, ${wsId}, code, title, module, file_id AS fileId FROM bugs WHERE deleted_at IS NULL AND (${sc.sql})`, sc.params);
   const r = useMemo(() => (log && tcs && bugs ? buildQa(log, tcs as never, bugs as never, f) : null), [log, tcs, bugs, f]);
   if (!c.can('reportqa')) return <Empty testid="no-access">Anda tidak punya akses ke halaman ini.</Empty>;
   if (!r || !files || !log) return <Loading />;

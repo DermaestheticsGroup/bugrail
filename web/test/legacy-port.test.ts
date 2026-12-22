@@ -272,8 +272,8 @@ describe('levels and due dates', () => {
 describe('Report QA', () => {
   const at = '2026-03-05T03:00:00.000Z';
   const log = (label: string, actor_email = 'qa@x.test', ts = at) => ({ ts, actor_email, label });
-  const tcs = [{ code: 'LOG-0001', title: 'Happy', module: 'Login', fileId: 'f1', status: 'Passed' }];
-  const bugs = [{ code: 'BUG-0001', title: 'Crash', module: 'Pay', fileId: 'f2' }];
+  const tcs = [{ id: 't1', workspaceId: 'ws-a', code: 'LOG-0001', title: 'Happy', module: 'Login', fileId: 'f1', status: 'Passed' }];
+  const bugs = [{ id: 'b1', workspaceId: 'ws-a', code: 'BUG-0001', title: 'Crash', module: 'Pay', fileId: 'f2' }];
   const all = { fileId: '', user: '', dateFrom: '2026-03-05', dateTo: '2026-03-05' };
   test('labels written by both the legacy and the new app are read; automatic passes are not QA work', () => {
     expect(parseLabel('Test Case LOG-0001 status diubah dari Open ke Failed (Run)')).toMatchObject({ kind: 'run', status: 'Failed' });
@@ -292,6 +292,27 @@ describe('Report QA', () => {
     expect(plainText(r, 'Semua QA', 'x', true)).toContain('Per QA:');
     expect(buildQa([log('Bug "Crash" dibuat')], tcs, bugs, { ...all, fileId: 'f1' }).total.bug).toBe(0); // other file
     expect(summaryLines(buildQa([], tcs, bugs, all))).toEqual(['Tidak ada aktivitas QA tercatat pada rentang ini.']);
+  });
+  test('the same code in two workspaces is two test cases and two bugs, each under its own module and file', () => {
+    const tcs2 = [...tcs, { ...tcs[0], id: 't2', workspaceId: 'ws-b', module: 'Checkout', fileId: 'f3' }];
+    const bugs2 = [...bugs, { ...bugs[0], id: 'b2', workspaceId: 'ws-b', module: 'Refund', fileId: 'f3' }];
+    const lines = ['ws-a', 'ws-b'].flatMap((workspace_id) => ['Test Case LOG-0001 status diubah dari Open ke Passed (Run)', 'Bug BUG-0001 diperbarui (status OPEN → RETEST: cek)', 'Bug "Crash" dibuat'].map((l) => ({ ...log(l), workspace_id })));
+    const r = buildQa(lines, tcs2, bugs2, all);
+    expect(r.total).toMatchObject({ run: 2, passed: 2, bugStatus: 2, bug: 2 });
+    expect(Object.fromEntries(r.modules.map(([m, n]) => [m, [n.run, n.bugStatus, n.bug]]))).toEqual({ Login: [1, 0, 0], Checkout: [1, 0, 0], Pay: [0, 1, 1], Refund: [0, 1, 1] });
+    expect(buildQa(lines, tcs2, bugs2, { ...all, fileId: 'f1' }).total).toMatchObject({ run: 1, bugStatus: 0, bug: 0 });
+    // a file shared into ws-c: the line is logged under the user's own workspace
+    expect(buildQa([{ ...log('Test Case LOG-0001 diubah'), workspace_id: 'ws-c' }], tcs, bugs, { ...all, fileId: 'f1' }).modules.map(([m]) => m)).toEqual(['Login']);
+  });
+  test('a run logged under the internal id, before the first sync, and one logged under the number are one test case', () => {
+    const ws = { workspace_id: 'ws-a' };
+    const lines = [{ ...log('Test Case t1 status diubah dari Open ke Failed (Run)'), ...ws }, { ...log('Test Case LOG-0001 status diubah dari Failed ke Passed (Run)', 'qa@x.test', '2026-03-05T04:00:00.000Z'), ...ws }];
+    for (const fileId of ['', 'f1']) {
+      const r = buildQa(lines, tcs, bugs, { ...all, fileId });
+      expect(r.total).toMatchObject({ run: 1, passed: 1, failed: 0 });
+      expect(r.modules.map(([m]) => m)).toEqual(['Login']);
+    }
+    expect(buildQa(lines.slice(0, 1), tcs, bugs, { ...all, fileId: 'f1' }).total.run).toBe(1);
   });
 });
 

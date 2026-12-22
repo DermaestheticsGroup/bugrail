@@ -1,6 +1,6 @@
 /* Report QA: what each QA did in a date range, read back from the Activity Log labels. Both generations of labels are
    understood: the ones this app writes and the ones migrated from the legacy app. The module comes from the current test
-   case or bug with that code (or, for a row logged before it had a number, that title). Days are WIB. */
+   case or bug with that code (or, for a row logged before it had a number, that id or title). Days are WIB. */
 import { wibDay } from './metrics';
 import { userName } from './notifications';
 
@@ -55,19 +55,30 @@ export const work = (m: Counts): number => m.create + m.edit + m.run + m.approve
 const STATUS_KEY: Record<string, 'passed' | 'failed' | 'blocked' | 'retest'> = { Passed: 'passed', Failed: 'failed', Blocked: 'blocked', Retest: 'retest' };
 
 export interface QaFilter { fileId: string; user: string; dateFrom: string; dateTo: string }
-export interface QaItem { code: string; title: string; module: string; fileId: string; status?: string }
+export interface QaItem { id: string; workspaceId: string | null; code: string | null; title: string; module: string; fileId: string; status?: string }
 export interface QaRow { at: string; user: string; kind: QaKind; module: string; label: string }
 export interface QaReport { total: Counts; modules: [string, Counts][]; users: [string, Counts][]; rows: QaRow[] }
 
 // `log` rows are activity_log rows already limited to the workspace.
 export function buildQa(log: Rec[], tcs: QaItem[], bugs: QaItem[], f: QaFilter): QaReport {
-  // With a file filter only that file's items are known, so a line about anything else (or with no code) is skipped.
+  // Codes and titles are unique per workspace at most, so the line's own workspace is asked first. Then the internal id (a
+  // row logged before it had a number), then any workspace (work on a shared file is logged under the user's own one).
+  // With a file filter, a line about anything outside that file (or with no code) is skipped.
   const index = (list: QaItem[]) => {
-    const code = new Map<string, QaItem>(), title = new Map<string, QaItem>();
-    for (const x of list) if (!f.fileId || x.fileId === f.fileId) { if (x.code && !code.has(x.code)) code.set(x.code, x); if (!title.has(x.title)) title.set(x.title, x); }
-    return { code, title };
+    const by = new Map<string, QaItem[]>();
+    const put = (key: string, x: QaItem) => { const l = by.get(key); if (l) l.push(x); else by.set(key, [x]); };
+    const key = (...parts: unknown[]) => JSON.stringify(parts);
+    for (const x of list) {
+      put(key('id', x.id), x);
+      for (const [k, v] of [['code', x.code], ['title', x.title]]) if (v) { put(key(k, v), x); put(key(k, v, x.workspaceId ?? null), x); }
+    }
+    return (p: Parsed, ws: unknown): QaItem | undefined => {
+      const [k, v] = p.code ? ['code', p.code] : ['title', p.title];
+      const hits = by.get(key(k, v, ws ?? null)) ?? (p.code ? by.get(key('id', v)) : undefined) ?? by.get(key(k, v));
+      return f.fileId ? hits?.find((x) => x.fileId === f.fileId) : hits?.[0];
+    };
   };
-  const tcBy = index(tcs), bugBy = index(bugs);
+  const findTc = index(tcs), findBug = index(bugs);
   const total = blank(), modules = new Map<string, Counts>(), users = new Map<string, Counts>();
   const bucket = (m: Map<string, Counts>, k: string) => { let c = m.get(k); if (!c) m.set(k, (c = blank())); return c; };
   const add = (module: string, user: string, kind: QaKind, n: number, status?: string) => {
@@ -85,12 +96,11 @@ export function buildQa(log: Rec[], tcs: QaItem[], bugs: QaItem[], f: QaFilter):
     return (!f.user || e.actor_email === f.user) && (!f.dateFrom || day >= f.dateFrom) && (!f.dateTo || day <= f.dateTo);
   }).sort((a, b) => String(a.ts).localeCompare(String(b.ts)));
   for (const e of seen) for (const p of parseAll(String(e.label ?? ''))) {
-    const by = p.kind === 'bug' || p.kind === 'bugStatus' ? bugBy : tcBy;
-    const item = p.code ? by.code.get(p.code) : p.title !== undefined ? by.title.get(p.title) : undefined;
+    const item = (p.kind === 'bug' || p.kind === 'bugStatus' ? findBug : findTc)(p, e.workspace_id);
     if (f.fileId && !item) continue;
     const module = item?.module || NO_MODULE, user = String(e.actor_email || '-');
     rows.push({ at: String(e.ts), user, kind: p.kind, module, label: String(e.label) });
-    if ((p.kind === 'run' || p.kind === 'edit') && p.code) latest.set(`${p.kind}|${user}|${p.code}`, { kind: p.kind, module, user, status: p.status ?? item?.status });
+    if ((p.kind === 'run' || p.kind === 'edit') && p.code) latest.set(`${p.kind}|${user}|${item?.id ?? `${e.workspace_id ?? ''}|${p.code}`}`, { kind: p.kind, module, user, status: p.status ?? item?.status });
     else add(module, user, p.kind, p.count ?? 1, p.status);
   }
   latest.forEach((r) => add(r.module, r.user, r.kind, 1, r.status));
