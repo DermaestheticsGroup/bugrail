@@ -4,7 +4,10 @@ import type { User } from '../sync/users';
 
 export interface ClientConfig {
   me: User;
-  workspaces: { id: string; name: string }[];
+  // approval false: test case review is turned off there. Absent means on.
+  workspaces: { id: string; name: string; approval?: boolean }[];
+  // When this user last opened the notification bell, on any device ('' when never).
+  notifSeen: string;
   users: { id: string; email: string; name: string; role: string; workspaceIds: string[] }[];
   roles: { value: string; label: string }[];
   rolePermissions: RolePermissions;
@@ -25,12 +28,20 @@ export async function buildConfig(db: Db, user: User): Promise<ClientConfig> {
   // Sharing a file needs the target workspace's name, so a user with that permission sees every workspace's id and name.
   const allNames = admin || can({ role: user.role }, 'testcase_fileShare', saved);
   const mine = new Set(user.workspaceIds);
-  const workspaces = (await db.all('SELECT id, name FROM workspaces ORDER BY name')).filter((w) => allNames || mine.has(w.id));
+  const workspaces = (await db.all('SELECT id, name, approval FROM workspaces ORDER BY name')).filter((w) => allNames || mine.has(w.id))
+    .map((w) => ({ id: w.id as string, name: w.name as string, ...(w.approval === 0 ? { approval: false } : {}) }));
+  const notifSeen = ((await db.get('SELECT at FROM notif_seen WHERE user_id = ?', user.id))?.at as string | undefined) ?? '';
 
   const users = (await db.all('SELECT id, email, name, role, workspace_ids FROM users ORDER BY email'))
     .map((u) => ({ id: u.id as string, email: u.email as string, name: (u.name ?? '') as string, role: u.role as string, workspaceIds: JSON.parse(u.workspace_ids || '[]') as string[] }))
     .filter((u) => admin || u.id === user.id || u.workspaceIds.some((w) => mine.has(w)))
     .map((u) => (admin ? u : { ...u, workspaceIds: u.workspaceIds.filter((w) => mine.has(w)) }));
 
-  return { me: user, workspaces, users, roles, rolePermissions };
+  return { me: user, workspaces, notifSeen, users, roles, rolePermissions };
+}
+
+// The server's clock, and it only moves forward, so two devices cannot undo each other.
+export async function markNotifSeen(db: Db, userId: string, now = Date.now()): Promise<string> {
+  await db.run('INSERT INTO notif_seen (user_id, at) VALUES (?, ?) ON CONFLICT(user_id) DO UPDATE SET at = MAX(at, excluded.at)', userId, new Date(now).toISOString());
+  return (await db.get('SELECT at FROM notif_seen WHERE user_id = ?', userId)).at;
 }

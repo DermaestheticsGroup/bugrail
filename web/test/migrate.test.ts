@@ -43,10 +43,14 @@ describe('G4: counts', () => {
     }
   });
 
-  test('codes are identical, including legacy duplicates', async () => {
-    const codes = (rows: any[]) => Object.fromEntries(rows.map((r) => [r.id, r.code || null]));
-    expect(Object.fromEntries((await db.all('SELECT id, code FROM bugs')).map((r: any) => [r.id, r.code]))).toEqual(codes(src.qa_bugs!.map((b) => ({ id: b.id, code: b.code }))));
-    expect(m.report.duplicateCodes.map((d) => `${d.table}:${d.code}`).sort()).toEqual(['bugs:BUG-0003', 'testcases:LOG-0001'].sort());
+  test('codes are identical, except later duplicates, which get the next free number', async () => {
+    const moved = Object.fromEntries(m.report.renumbered.map((d) => [d.id, d.to]));
+    for (const [t, rows] of [['bugs', src.qa_bugs!], ['testcases', src.qa_testcases!]] as const) {
+      const want = Object.fromEntries(rows.map((r) => [r.id, moved[r.id] ?? (r.code || null)]));
+      expect(Object.fromEntries((await db.all(`SELECT id, code FROM ${t}`)).map((r: any) => [r.id, r.code || null]))).toEqual(want);
+      expect(await db.all(`SELECT x.code FROM ${t} x JOIN files f ON f.id = x.file_id WHERE x.code != '' GROUP BY f.workspace_id, x.code HAVING count(*) > 1`)).toEqual([]);
+    }
+    expect(m.report.renumbered.map((d) => `${d.table}:${d.id}:${d.from}`)).toContain('bugs:BUG-7:BUG-0003');
   });
 });
 
@@ -55,7 +59,8 @@ describe('G4: round trip', () => {
     const { blobs } = await exportKv(db, { originalSettings: src.qa_settings });
     const diffs = diffKv(src, blobs as KvBlobs, [
       /\.password$/, /^qa_settings\.theme$/,
-      /\.status$/, /\.priority$/,           // 'Not Run'/'Highest' normalized (checked precisely below)
+      /\.code$/, /^qa_settings\.bug(Severity|Priority)Master/, // duplicates renumbered; default levels filled in
+      /\.status$/, /\.priority$/,          // 'Not Run'/'Highest' normalized (checked precisely below)
     ]);
     // What is left must be only the intentional changes: orphans pointed at the new Default file, Internal homes removed again,
     // the master list filled in, role permissions merged with defaults, legacy workspaceId folded into workspaceIds.
@@ -227,6 +232,39 @@ describe('migrated data works with the sync server', () => {
   });
 });
 
+describe('fields the old app added later', () => {
+  test('masters, approval flag, decision history, log evidence and bell time survive the round trip', async () => {
+    const kv: KvBlobs = {
+      qa_files: [{ id: 'F', name: 'f', workspaceId: 'w' }],
+      qa_testcases: [{
+        id: 'T', code: 'E-P-0001', fileId: 'F', status: 'Passed', evidence: 'https://x/1', executionDate: '2026-02-03',
+        approval: { result: 'approved', by: 'a@x.test', at: '2026-02-05T00:00:00.000Z', note: '' },
+        approvalHistory: [{ result: 'rejected', by: 'a@x.test', at: '2026-02-04T00:00:00.000Z', note: 'no' }],
+      }, { id: 'T2', code: 'E-P-0001', fileId: 'F', status: 'Open' }],
+      qa_bugs: [{ id: 'B', code: 'BUG-0001', fileId: 'F', status: 'Open', priority: 'Critical', dueDate: '2026-02-09T10:00' }],
+      qa_activity_log: [{ id: 'L', ts: 't', action: 'testcase_update', label: 'x', evidence: { from: '', to: 'https://x/1' } }],
+      qa_settings: {
+        users: [{ email: 'a@x.test', password: 'p', role: 'admin', workspaceIds: [] }],
+        workspaces: [{ id: 'w', name: 'W', approval: false }],
+        bugStatusMaster: [{ code: 'OPEN', name: 'Open', color: '#111111', order: 1 }],
+        bugPriorityMaster: [{ code: 'URGENT', name: 'Critical', order: 1, slaHours: 24 }, { code: 'LOW', name: 'Low', order: 2, slaHours: 336 }],
+        bugSeverityMaster: [{ code: 'HIGH', name: 'High', order: 1 }],
+      },
+      notif_seen: [{ _id: 'a@x.test', at: '2026-02-06T00:00:00.000Z' }, { _id: 'gone@x.test', at: 'x' }],
+    };
+    const r = await transformKv(structuredClone(kv), { now: NOW, hash: fastHash });
+    const d = await fresh();
+    await writeServerDb(d, r);
+    expect(r.report.droppedKeys).toEqual([]);
+    expect(r.report.renumbered).toEqual([{ table: 'testcases', id: 'T2', from: 'E-P-0001', to: 'E-P-0002' }]);
+    expect((await d.get("SELECT priority FROM bugs WHERE id = 'B'")).priority).toBe('Critical'); // the master's own name, not "Urgent"
+    expect((await d.all("SELECT decision FROM tc_events WHERE kind = 'review' ORDER BY at")).map((x: any) => x.decision)).toEqual(['rejected', 'approved']);
+    expect((await d.all('SELECT at FROM notif_seen')).length).toBe(1);
+    const { blobs } = await exportKv(d, { originalSettings: kv.qa_settings });
+    expect(diffKv(kv, blobs as KvBlobs, [/^qa_testcases\[1\]\.code$/])).toEqual([]);
+  });
+});
+
 describe('robustness', () => {
   test('empty and sparse input does not throw', async () => {
     const e = await transformKv({}, { now: NOW, hash: fastHash });
@@ -269,7 +307,7 @@ describe('robustness', () => {
     const d = await fresh();
     await writeServerDb(d, mm);
     const { blobs } = await exportKv(d, { originalSettings: big.qa_settings });
-    const bugDiffs = diffKv({ qa_bugs: big.qa_bugs }, { qa_bugs: blobs.qa_bugs } as KvBlobs, [/\.priority$/, /\.fileId$/]);
+    const bugDiffs = diffKv({ qa_bugs: big.qa_bugs }, { qa_bugs: blobs.qa_bugs } as KvBlobs, [/\.priority$/, /\.fileId$/, /^qa_bugs\[6\]\.code$/]); // [6] is the duplicate number
     expect(bugDiffs).toEqual([]);
   });
 });

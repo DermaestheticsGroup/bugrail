@@ -3,12 +3,13 @@
 import * as XLSX from 'xlsx';
 import type { Db, Row } from '../db-types';
 import { TC_IMPORT } from '../domain/forms';
+import { wibToday } from '../domain/metrics';
 import { stepsHtmlToText, textToStepsHtml } from '../domain/steps';
 import { TABLES, type SyncedTable } from '../../db/tables';
 import { addTcEvent, createTestcase, logActivity, softDelete, upsertRow, type Ctx } from './repo';
 import { COURT_LABEL, STATE_LABEL, deriveReview, eventTime, type TcEvent } from '../domain/review';
 import { TC_STATUSES, TC_TYPES } from './testcase-model';
-import { bugCodeOf } from './bug-model';
+import { bugCodeOf, reportDay } from './bug-model';
 
 const text = (v: unknown) => (v === null || v === undefined ? '' : String(v));
 
@@ -33,10 +34,16 @@ export const BUG_COLUMNS: Col[] = [
   { key: 'code', label: 'Bug ID' }, { key: 'test_case', label: 'Test Case ID' }, { key: 'module', label: 'Module' }, { key: 'scenario', label: 'Scenario' },
   { key: 'title', label: 'Bug Title' }, { key: 'preconditions', label: 'Pre-condition' }, { key: 'test_data', label: 'Test Data' },
   { key: 'description', label: 'Impact / Catatan Tambahan' }, { key: 'expected_result', label: 'Expected Result' }, { key: 'actual_result', label: 'Actual Result' },
-  { key: 'severity', label: 'Severity' }, { key: 'priority', label: 'Priority' }, { key: 'status', label: 'Status' }, { key: 'tester', label: 'Tester' },
+  { key: 'severity', label: 'Severity' }, { key: 'priority', label: 'Priority' }, { key: 'due', label: 'Due Date' }, { key: 'status', label: 'Status' }, { key: 'tester', label: 'Tester' }, { key: 'assignee', label: 'Assign ke' },
   { key: 'date', label: 'Date' }, { key: 'environment', label: 'Environment' }, { key: 'platform', label: 'Platform' }, { key: 'browser', label: 'Browser' },
   { key: 'os', label: 'OS' }, { key: 'device', label: 'Device' }, { key: 'attachments', label: 'Attachment' }, { key: 'build_version', label: 'Build Version' },
 ];
+
+// <Workspace>_<File>_<kind>_<date>.<ext>, safe on every file system.
+export function exportFileName(workspace: string, file: string, kind: string, ext: string, now = Date.now()): string {
+  const clean = (v: string) => v.replace(/[\\/:*?"<>|]+/g, '-').replace(/\s+/g, ' ').trim();
+  return [clean(workspace), clean(file || 'Semua File'), kind, wibToday(now)].filter(Boolean).join('_') + `.${ext}`;
+}
 
 // Legacy arrayToCSV: every cell quoted, quotes doubled, CRLF between lines.
 export function arrayToCSV(rows: Record<string, unknown>[], cols: Col[]): string {
@@ -68,11 +75,11 @@ export const tcExportColumns = (fieldLabels: string[]): Col[] => [{ key: 'no', l
 export function bugExportRows(bugs: Row[], tcLabel: (id: unknown) => string, statusLabel: (code: unknown) => string): Record<string, unknown>[] {
   return bugs.map((b) => {
     const x = extra(b);
-    return { ...b, ...x, code: bugCodeOf(b), test_case: tcLabel(b.test_case_id), status: statusLabel(b.status_code), date: text(b.report_date).slice(0, 10) };
+    return { ...b, ...x, test_data: text(x.testData), due: text(x.dueDate).replace('T', ' '), code: bugCodeOf(b), test_case: tcLabel(b.test_case_id), status: statusLabel(b.status_code), date: reportDay(b) };
   });
 }
 
-const safeSheetName = (name: string, used: Set<string>): string => {
+export const safeSheetName = (name: string, used: Set<string>): string => {
   let base = (name.replace(/[\\/?*[\]:]/g, ' ').trim() || 'Sheet').slice(0, 31), n = 2, out = base;
   while (used.has(out.toLowerCase())) { const suffix = `_${n++}`; out = base.slice(0, 31 - suffix.length) + suffix; }
   used.add(out.toLowerCase());
@@ -92,6 +99,13 @@ export function tcWorkbook(rows: Record<string, unknown>[], cols: Col[]): XLSX.W
     XLSX.utils.book_append_sheet(wb, ws, safeSheetName(name, used));
   });
   if (!byModule.size) XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([cols.map((c) => c.label)]), 'Test Cases');
+  return wb;
+}
+
+// Plain sheets from ready rows; numbers stay numbers.
+export function sheetsWorkbook(sheets: { name: string; cols: Col[]; rows: Record<string, unknown>[] }[]): XLSX.WorkBook {
+  const wb = XLSX.utils.book_new(), used = new Set<string>();
+  for (const s of sheets) XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([s.cols.map((c) => c.label), ...s.rows.map((r) => s.cols.map((c) => (typeof r[c.key] === 'number' ? r[c.key] : text(r[c.key]))))]), safeSheetName(s.name, used));
   return wb;
 }
 
@@ -119,9 +133,18 @@ export const workbookBytes = (wb: XLSX.WorkBook): Uint8Array<ArrayBuffer> => new
 
 export interface ParsedImport { rows: Record<string, string>[]; errors: string[]; sheetsUsed: number; unknown: string[] }
 
+// An evidence cell is often a caption with a hyperlink ("Bukti 1"): keep the address, or the link is lost.
+export function linkCells(ws: XLSX.WorkSheet): void {
+  for (const [ref, cell] of Object.entries(ws) as [string, XLSX.CellObject][]) {
+    const url = ref[0] === '!' ? '' : cell?.l?.Target ?? '';
+    if (/^https?:/i.test(url) && !String(cell.v ?? '').includes(url)) { cell.v = /^https?:/i.test(String(cell.v ?? '')) || !cell.v ? url : `${cell.v}\n${url}`; cell.t = 's'; delete cell.w; }
+  }
+}
+
 // Reads every sheet (the export writes one per module). A row with no Module takes the sheet name, unless it is a generic one.
 export function parseImport(data: ArrayBuffer | Uint8Array): ParsedImport {
   const wb = XLSX.read(data, { type: 'array' });
+  for (const name of wb.SheetNames) linkCells(wb.Sheets[name]);
   const sheets = wb.SheetNames.map((name) => {
     const sheetModule = /^(sheet\s*\d*|template)$/i.test(name.trim()) ? '' : name.trim();
     return TC_IMPORT.parseSheet(name, XLSX.utils.sheet_to_json(wb.Sheets[name], { defval: '', blankrows: false }) as Record<string, unknown>[], sheetModule, TC_TYPES, TC_STATUSES);
@@ -196,15 +219,16 @@ export async function importTestcases(ctx: Ctx, fileId: string, parsed: ParsedIm
       const row = await createTestcase(ctx, fileId, {
       module: r.module, role_user: r.roleUser || '', scenario: r.scenario, test_case: r.testCase || '', preconditions: r.preconditions || '',
       steps: textToStepsHtml(r.steps || ''), test_data: r.testData || '', expected_result: r.expectedResult || '', actual_result: r.actualResult || '',
-      evidence: r.evidence || '', status: r.status || 'Open', type_test: r.typeTest || 'Positive', execution_date: '',
+      evidence: r.evidence || '', status: r.status || 'Open', type_test: r.typeTest || 'Positive', execution_date: r.status && r.status !== 'Open' ? wibToday() : '',
       });
       created.push(String(row.id));
       if (r.status && r.status !== 'Open') await addTcEvent(ctx, String(row.id), 'run', { status: r.status, evidence: r.evidence || '' });
     }
     for (const u of p.update) {
-      await upsertRow(ctx, 'testcases', u.id, u.patch);
+      const ran = !!(u.patch.status || u.patch.evidence);
+      await upsertRow(ctx, 'testcases', u.id, ran ? { ...u.patch, execution_date: wibToday() } : u.patch);
       // A changed result from Excel is a run like any other: it re-opens review if the case was already decided.
-      if (u.patch.status || u.patch.evidence) {
+      if (ran) {
         const cur = (await ctx.db.get('SELECT status, evidence FROM testcases WHERE id = ?', u.id)) as Row;
         if (cur.status !== 'Open') await addTcEvent(ctx, u.id, 'run', { status: cur.status, evidence: cur.evidence ?? '' });
       }
@@ -219,7 +243,7 @@ export async function importTestcases(ctx: Ctx, fileId: string, parsed: ParsedIm
 }
 
 // JSON backup of this device's copy of the synced tables. Restore upserts by id with fresh clocks, so it merges into what is there.
-export const BACKUP_TABLES: SyncedTable[] = ['files', 'file_shares', 'testcases', 'bugs', 'bug_events', 'bug_status_master', 'custom_field_defs'];
+export const BACKUP_TABLES: SyncedTable[] = ['files', 'file_shares', 'testcases', 'bugs', 'bug_events', 'bug_status_master', 'custom_field_defs', 'bug_levels', 'scope_items', 'tc_events', 'activity_log'];
 export interface Backup { app: 'bugrail'; version: 1; exportedAt: string; tables: Record<string, Row[]> }
 
 export async function makeBackup(db: Db): Promise<Backup> {
@@ -236,18 +260,21 @@ export function parseBackup(raw: string): Backup {
   if (!data || data.app !== 'bugrail' || data.version !== 1 || typeof data.tables !== 'object') throw new Error('File bukan backup BugRail.');
   return data;
 }
-export async function restoreBackup(ctx: Ctx, b: Backup): Promise<number> {
-  let n = 0;
+/* History tables are insert-only: a row that is already here cannot change, and the server refuses one written under someone
+   else's name. Those are counted as skipped instead of coming back later as refused changes. */
+export async function restoreBackup(ctx: Ctx, b: Backup): Promise<{ written: number; skipped: number }> {
+  let written = 0, skipped = 0;
   for (const t of BACKUP_TABLES) {
     for (const row of b.tables[t] ?? []) {
       if (typeof row.id !== 'string') continue;
+      if (TABLES[t].kind === 'insert-only' && (String(row.email ?? row.actor_email ?? '').toLowerCase() !== ctx.email.toLowerCase() || (await ctx.db.get(`SELECT id FROM ${t} WHERE id = ?`, row.id)))) { skipped++; continue; }
       const patch: Row = {};
       for (const [k, v] of Object.entries(row)) if (!LOCAL_COLS.has(k) && k !== 'id') patch[k] = v;
       // A restored bug or test case keeps its code only through the server; clearing it makes the next push number it.
       if (t === 'bugs' || t === 'testcases') delete patch.code;
       await upsertRow(ctx, t, row.id, patch);
-      n++;
+      written++;
     }
   }
-  return n;
+  return { written, skipped };
 }

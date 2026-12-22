@@ -18,17 +18,17 @@ export default function Login() {
           // Never leave the previous user's snapshot behind: it would send this browser into their workspace.
           clearSnapshot();
           const r = await fetchConfig();
-          if (r.kind !== 'ok') { await fetch('/api/auth/logout', { method: 'POST' }); alert('Signed in, but the server could not be reached to load your workspace. Try again.'); return; }
+          if (r.kind !== 'ok') { await fetch('/api/auth/logout', { method: 'POST' }); alert('Berhasil masuk, tapi workspace tidak bisa dimuat dari server. Coba lagi.'); return; }
           saveConfig(r.config); saveSnapshot(r.config.me);
           location.href = '/';
-        } else alert(res.status === 429 ? 'Too many attempts, try later.' : 'Wrong email or password.');
+        } else alert(res.status === 429 ? 'Terlalu banyak percobaan. Coba lagi nanti.' : 'Email atau password salah.');
       }}>
         <span className="br-brand"><span className="br-mark">B</span>BugRail</span>
-        <h1>Log in</h1>
-        <p>QA test management and bug tracking.</p>
+        <h1>Masuk</h1>
+        <p>Test case, bug report, dan validasi QA.</p>
         <input name="email" type="email" placeholder="Email" aria-label="Email" required />
         <input name="password" type="password" placeholder="Password" aria-label="Password" required />
-        <button type="submit">Log in</button>
+        <button type="submit">Masuk</button>
       </form>
     </main>
   );

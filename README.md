@@ -7,7 +7,9 @@ Web app for managing Test Cases and Bug Reports, fully integrated. Two parts:
 
 ## Migration in progress
 
-BugRail is moving to a single Next.js 16 app in `web/`. It will be local-first: each browser keeps a Turso database that syncs with a self-hosted Turso database on the VM. It will work offline, and workspaces will be isolated on the server, so vendor accounts see only their own workspace. `qa-app/` and `server/` stay in production until cutover. All phases are built; what remains is the human gate G6 (`docs/parity-checklist.md`), a migration check on a real production dump (G4), and the cutover itself.
+BugRail is moving to a single Next.js 16 app in `web/`. It will be local-first: each browser keeps a Turso database that syncs with a self-hosted Turso database on the VM. It will work offline, and workspaces will be isolated on the server, so vendor accounts see only their own workspace. `qa-app/` and `server/` stay in production until cutover. All phases are built; what remains is the human gate G6 (`docs/parity-checklist.md`), and the cutover itself. The migration check on a real production dump (G4) passed on 2026-12-22; repeat it on the final dump.
+
+Copy and migrate the legacy data (VPN on, `SSH_COMMAND` and `SSH_PASSWORD` in a local env file): see [Rehearse the migration locally](docs/runbook-cutover.md#rehearse-the-migration-locally).
 
 Quick Start (`web/`):
 

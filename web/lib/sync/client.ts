@@ -9,26 +9,52 @@ export interface Transport {
   pull(since: number, av: number, sv: number): Promise<PullResult>;
 }
 
-export async function localWrite(db: Db, tbl: SyncedTable, row: Row): Promise<void> {
+export const localWrite = (db: Db, tbl: SyncedTable, row: Row): Promise<void> => localWriteAll(db, [{ tbl, row }]);
+
+export async function localWriteAll(db: Db, rows: PushRow[]): Promise<void> {
   const write = db.transactionAsync(async (tx: Tx) => {
-    await tx.run(mergeSql(TABLES[tbl]), ...mergeArgs(TABLES[tbl], row));
-    await tx.run('INSERT INTO outbox (tbl, row_id) VALUES (?, ?)', tbl, row.id);
+    for (const { tbl, row } of rows) {
+      await tx.run(mergeSql(TABLES[tbl]), ...mergeArgs(TABLES[tbl], row));
+      await tx.run('INSERT INTO outbox (tbl, row_id) VALUES (?, ?)', tbl, row.id);
+    }
   });
   await write();
 }
 
+const PUSH_LIMIT = 500; // the server's MAX_PUSH
+
+// The next rows to push, oldest first. A bug and its events go in one batch: the server passes a linked test case only
+// when the status move and its event arrive together. Read in one transaction, so a move is seen whole or not at all.
+async function nextBatch(db: Db): Promise<{ entries: Row[]; rows: PushRow[] }> {
+  const read = db.transactionAsync(async (tx: Tx) => {
+    const queued = (await tx.all('SELECT tbl, row_id, MAX(seq) AS seq, MIN(seq) AS first_seq FROM outbox GROUP BY tbl, row_id ORDER BY first_seq')) as Row[];
+    const events = await tx.all("SELECT id, bug_id FROM bug_events WHERE id IN (SELECT row_id FROM outbox WHERE tbl = 'bug_events')");
+    const bugOf = new Map(events.map((e) => [e.id, e.bug_id]));
+    const groups = new Map<string, Row[]>();
+    for (const e of queued) {
+      const key = e.tbl === 'bug_events' ? `bugs:${bugOf.get(e.row_id)}` : `${e.tbl}:${e.row_id}`;
+      groups.set(key, [...(groups.get(key) ?? []), e]);
+    }
+    const entries: Row[] = [];
+    for (const g of groups.values()) {
+      if (entries.length && entries.length + g.length > PUSH_LIMIT) break;
+      entries.push(...g.slice(0, PUSH_LIMIT));
+    }
+    const rows: PushRow[] = [];
+    for (const e of entries) {
+      if (!isSyncedTable(e.tbl)) continue;
+      const row = await tx.get(`SELECT * FROM ${e.tbl} WHERE id = ?`, e.row_id);
+      if (row) rows.push({ tbl: e.tbl, row });
+    }
+    return { entries, rows };
+  });
+  return read();
+}
+
 export async function pushOutbox(db: Db, t: Transport): Promise<PushResult | null> {
-  const entries = await db.all(
-    'SELECT tbl, row_id, MAX(seq) AS seq, MIN(seq) AS first_seq FROM outbox GROUP BY tbl, row_id ORDER BY first_seq LIMIT 500',
-  );
+  const { entries, rows } = await nextBatch(db);
   if (entries.length === 0) return null;
   const maxSeq = Math.max(...entries.map((e) => Number(e.seq)));
-  const rows: PushRow[] = [];
-  for (const e of entries) {
-    if (!isSyncedTable(e.tbl)) continue;
-    const row = await db.get(`SELECT * FROM ${e.tbl} WHERE id = ?`, e.row_id);
-    if (row) rows.push({ tbl: e.tbl, row });
-  }
   const result = await t.push(rows);
   const settle = db.transactionAsync(async (tx: Tx) => {
     for (const s of result.server) await tx.run(mergeSql(TABLES[s.tbl]), ...mergeArgs(TABLES[s.tbl], s.row));

@@ -33,12 +33,12 @@ Slice = which Phase 6 PR delivers it. Status in this file is the AUTHOR's claim;
 | B4 | Detail with timeline, comments, assignments, reopen count | 6b | yes (Chrome) | |
 | B5 | Bulk delete, bulk status update | 6b | yes (Chrome), admin | |
 | B6 | AI analyze a failed test case (online only) | 6b | button and graceful failure without a key: yes (Chrome); a real Gemini answer: not tested | |
-| B7 | Import / export / template / print | 6d | partial (Chrome): Excel and CSV export only. Bug import, bug template and the single-bug print layout are NOT ported | |
+| B7 | Import / export / template / print | 6d | Excel and CSV export: yes (Chrome); bug import and template: unit tests; single-bug print: built, not checked on paper | |
 | **Read-only screens** | | | | |
 | R1 | Dashboard (`dashboard.js`) | 6c | yes (Chrome); module and tester filters only, SVG charts, PDF export is browser print | |
-| R2 | Summary (`summary.js`) | 6c | yes (Chrome); analysis text and filters, no Excel export yet (6d); review queue per court, open return reasons, QA throughput per WIB day and per-court SLA (WIB working days, internal 2 / vendor 3): unit tests only | |
+| R2 | Summary (`summary.js`) | 6c | yes (Chrome); analysis text and filters; export is browser print, no Excel export; review queue per court, open return reasons, QA throughput per WIB day and per-court SLA (WIB working days, internal 2 / vendor 3): unit tests only | |
 | R3 | Report Go-Live with export (`report.js`) | 6c | yes (Chrome) for verdict, reasons, per-module table, must-fix, reopen, speed; expected scope (`scope_items`): in-scope modules with no tests give verdict INCOMPLETE and coverage areas no test mentions are listed (keyword match, unit tests only); export is browser print, no dedicated PDF layout | |
-| R4 | Notifications bell (`notifications.js`, `NotifCalc`) | 6c | yes (Chrome); reminders, assignment, deep link, badge clears; status texts show codes not names | |
+| R4 | Notifications bell (`notifications.js`, `NotifCalc`) | 6c | yes (Chrome); reminders, assignment, deep link, badge clears; status texts show names | |
 | R5 | Activity log (`activitylog.js`) | 6c | yes (Chrome); admin only by role matrix | |
 | **Admin and tools** | | | | |
 | A1 | Master status (`masterstatus.js`) | 6d | yes (Chrome); works offline; renaming keeps the code | |
@@ -46,10 +46,24 @@ Slice = which Phase 6 PR delivers it. Status in this file is the AUTHOR's claim;
 | A3 | User management, online only (`usermanagement.js`) | 6d | yes (Chrome); a created user logs in | |
 | A4 | Role permission matrix, online only | 6d | yes (Chrome) | |
 | A5 | Workspaces, online only | 6d | yes (Chrome); add, rename, delete | |
-| A6 | Settings: Gemini key, theme (per browser) | 6d | yes (Chrome); key stored server-side, theme stored but only sets `data-theme`, no dark stylesheet exists yet | |
+| A6 | Settings: Gemini key, theme (per browser) | 6d | yes (Chrome); key stored server-side; dark theme: see L10 | |
 | A7 | Import / export of whole data, backup and restore (online only) | 6d | partial (Chrome): JSON backup and restore of this device's synced data (works offline, merges by id). Not the legacy blob format, not a server backup (Phase 7) | |
 | **Offline and safety (new behavior to confirm)** | | | | |
 | O1 | Create bugs offline, reload offline, go online: codes appear within one push | 5 | yes (Chrome) | |
 | O2 | A write the server refuses shows up for the user (rejected writes UI) | 6a | yes (Chrome) | |
 | O3 | Clock more than 5 minutes off blocks writes with a banner | 5 | unit only | |
 | O4 | Revoked access removes the data from the device on next pull | 1 | tests | |
+
+**Ported on 2026-12-22 (ADR-007, ADR-008).** "Chrome" = `web/scripts/legacy-port-e2e.cjs` on a copy of the real data.
+| # | Feature | Built | QA tick |
+|---|---------|-------|---------|
+| L1 | Approval of test results, history, "Bola di", on/off per workspace | yes (Chrome); switch: unit tests | |
+| L2 | Severity and priority levels with SLA, due date, overdue mark | yes (Chrome for the suggested date); rest: unit tests | |
+| L3 | Evidence required to close or retest; close permission | yes (Chrome); permission: unit tests | |
+| L4 | Closing the last open bug passes the linked test case | yes (Chrome) | |
+| L5 | Custom roles: add, rename, delete | unit tests; screen opened only | |
+| L6 | Report QA per day, with Excel export | yes (Chrome) for counts; Excel not opened | |
+| L7 | Report: Go-Live and QA tabs | screen opened on real data; numbers by unit tests | |
+| L8 | Move a file to another workspace | unit tests | |
+| L9 | Notification bell position follows the user | unit tests | |
+| L10 | Dermaesthetics design, light and dark, on all 16 screens | screenshots reviewed on real data for the main ones | |

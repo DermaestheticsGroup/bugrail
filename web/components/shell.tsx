@@ -6,21 +6,23 @@ import { ALL_WS, allowedWorkspaces, hrefFor, navBySlug, navFor } from '@/lib/cli
 import { CLOCK_LIMIT_MS } from '@/lib/client/sync-engine';
 import { useApp } from './app-provider';
 import NavIcon from './nav-icon';
+import { Avatar, Loading, Overlays } from './ds';
+import { userName } from '@/lib/domain/notifications';
 import NotifBell from './notif-bell';
 import RejectedPanel from './rejected-panel';
 
 // Sidebar section labels, in Rewind's grouped-sidebar style; the order still comes from NAV.
 const groupOf = (slug: string) =>
-  ['import-export', 'activity'].includes(slug) ? 'Data' : ['master/status', 'users', 'roles', 'workspaces', 'settings'].includes(slug) ? 'Admin' : '';
+  ['import-export', 'activity'].includes(slug) ? 'Data' : ['master/status', 'master/level', 'users', 'roles', 'workspaces', 'settings'].includes(slug) ? 'Admin' : '';
 
 function Badge() {
   const { sync } = useApp();
-  const last = sync.lastPullAt ? new Date(sync.lastPullAt).toLocaleTimeString() : 'never';
+  const last = sync.lastPullAt ? new Date(sync.lastPullAt).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }) : 'belum pernah';
   // The pending count shows offline too: that is when it matters most.
-  const label = sync.pending > 0 ? `${sync.pending} pending` : sync.syncing ? 'syncing' : 'up to date';
+  const label = sync.pending > 0 ? `${sync.pending} belum terkirim` : sync.syncing ? 'menyinkronkan' : 'tersinkron';
   return (
-    <p data-testid="sync-badge" title={`last pull: ${last}`}>
-      <span data-testid="conn">{sync.online ? 'online' : 'offline'}</span> · <span data-testid="pending">{label}</span> · pulled {last}
+    <p data-testid="sync-badge" title={`Sinkron terakhir: ${last}`}>
+      <span data-testid="conn">{sync.online ? 'online' : 'offline'}</span> · <span data-testid="pending">{label}</span> · {last}
       {sync.error ? <span role="alert"> · {sync.error}</span> : null}
     </p>
   );
@@ -36,8 +38,15 @@ export default function Shell({ ws, slug, children }: { ws: string; slug: string
   // Keep the session-expired state visible but never discard local data: the same user's next login pushes the outbox.
   useEffect(() => { if (app.sync.auth === 'expired') router.replace('/login?expired=1'); }, [app.sync.auth, router]);
 
-  if (app.phase === 'booting') return <p data-testid="booting">Loading…</p>;
-  if (app.phase === 'error') return <p role="alert">Could not open the local database: {app.error}</p>;
+  // Legacy: a trackpad pinch (sent as ctrl + wheel) must not zoom the app by accident. Keyboard zoom still works.
+  useEffect(() => {
+    const stop = (e: WheelEvent) => { if (e.ctrlKey) e.preventDefault(); };
+    window.addEventListener('wheel', stop, { passive: false });
+    return () => window.removeEventListener('wheel', stop);
+  }, []);
+
+  if (app.phase === 'booting') return <div data-testid="booting"><Loading message="Membuka data…" /></div>;
+  if (app.phase === 'error') return <p role="alert">Database di browser ini tidak bisa dibuka: {app.error}</p>;
   if (app.phase !== 'ready' || !app.config) return null;
 
   const { me, workspaces, rolePermissions } = app.config;
@@ -64,16 +73,16 @@ export default function Shell({ ws, slug, children }: { ws: string; slug: string
             {items.map((n, i) => (
               <Fragment key={n.slug}>
                 {groupOf(n.slug) !== groupOf(items[i - 1]?.slug ?? '') ? <div className="br-group">{groupOf(n.slug)}</div> : null}
-                <Link href={hrefFor(ws, n.slug)} aria-current={path === hrefFor(ws, n.slug) ? 'page' : undefined}><NavIcon slug={n.slug} />{n.title}</Link>
+                <Link href={hrefFor(ws, n.slug)} aria-current={path === hrefFor(ws, n.slug) || path.startsWith(`${hrefFor(ws, n.slug)}/`) ? 'page' : undefined}><NavIcon slug={n.slug} />{n.title}</Link>
               </Fragment>
             ))}
             <div className="br-group">Apps</div>
             <Link href="/rewind"><NavIcon slug="rewind" />Rewind</Link>
           </nav>
           <div className="br-foot">
-            <div className="br-me"><span className="br-avatar" aria-hidden="true">{me.email.slice(0, 2).toUpperCase()}</span><span>{me.email}</span></div>
+            <div className="br-me"><Avatar name={userName(me.email)} /><span title={me.email}>{userName(me.email)}</span></div>
             <div className="br-foot-row">
-              <button type="button" onClick={() => void app.logout()}>Log out</button>
+              <button type="button" onClick={() => void app.logout()}>Keluar</button>
             </div>
           </div>
         </aside>
@@ -89,14 +98,15 @@ export default function Shell({ ws, slug, children }: { ws: string; slug: string
             </div>
           </div>
           <div className="br-banners">
-            {blocked ? <p role="alert" data-testid="clock-banner">Your device clock is more than 5 minutes off the server. Editing is paused until it is fixed.</p> : null}
+            {blocked ? <p role="alert" data-testid="clock-banner">Jam perangkat ini selisih lebih dari 5 menit dengan server. Edit dihentikan sampai jamnya dibetulkan.</p> : null}
             <RejectedPanel />
           </div>
           <main>
-            {current?.onlineOnly && !app.sync.online ? <p data-testid="needs-connection">This page needs a connection.</p> : children}
+            {current?.onlineOnly && !app.sync.online ? <p data-testid="needs-connection">Halaman ini perlu koneksi internet.</p> : children}
           </main>
         </div>
       </div>
+      <Overlays />
     </div>
   );
 }

@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { MAX_IMAGES, TESTFORGE_FIELDS, generate, saveStaged, validateGenerate, type Staged } from '@/lib/client/ai-tools';
 import { useApp } from './app-provider';
+import { Modal } from './ds';
 
 const readImage = (f: File) => new Promise<string>((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result)); r.onerror = () => no(new Error('Gagal membaca gambar.')); r.readAsDataURL(f); });
 
@@ -31,8 +32,7 @@ export default function TestforgePanel({ fileId, onClose, onSaved }: { fileId: s
   const edit = (i: number, key: string, v: string) => setStaged((cur) => cur.map((t, j) => (j === i ? { ...t, [key]: v } : t)));
 
   return (
-    <dialog open aria-label="TestForge">
-      <h3>Generate Test Case dengan AI</h3>
+    <Modal title="Generate test case dengan AI" kind="testforge" wide onClose={onClose}>
       {err ? <p role="alert" data-testid="tf-error">{err}</p> : null}
       {step === 'template' ? (
         <div>
@@ -53,10 +53,10 @@ export default function TestforgePanel({ fileId, onClose, onSaved }: { fileId: s
               {images.map((src, i) => <span key={i}><img src={src} alt={`Screenshot ${i + 1}`} width={60} /><button type="button" onClick={() => setImages(images.filter((_, j) => j !== i))}>Hapus</button></span>)}
             </div>
           ) : null}
-          <textarea aria-label="Content" rows={mode === 'screenshot' ? 3 : 8} value={content} placeholder={mode === 'brs' ? 'Paste BRS text di sini...' : mode === 'text' ? 'Jelaskan fitur/skenario yang mau di-generate...' : 'Instruksi tambahan (opsional)...'} onChange={(e) => setContent(e.target.value)} />
+          <textarea aria-label="Content" rows={mode === 'screenshot' ? 3 : 8} value={content} placeholder={mode === 'brs' ? 'Paste BRS text di sini…' : mode === 'text' ? 'Jelaskan fitur/skenario yang mau dibuat…' : 'Instruksi tambahan (opsional)…'} onChange={(e) => setContent(e.target.value)} />
           <p>
             <button type="button" onClick={() => setStep('template')}>Kembali</button>{' '}
-            <button type="button" disabled={busy || !app.sync.online || !!validateGenerate({ mode, content, images, fields })} onClick={() => void gen()}>{busy ? 'Generating...' : app.sync.online ? 'Generate' : 'Perlu koneksi'}</button>
+            <button type="button" disabled={busy || !app.sync.online || !!validateGenerate({ mode, content, images, fields })} onClick={() => void gen()}>{busy ? 'Membuat…' : app.sync.online ? 'Generate' : 'Perlu koneksi'}</button>
           </p>
         </div>
       ) : null}
@@ -76,6 +76,6 @@ export default function TestforgePanel({ fileId, onClose, onSaved }: { fileId: s
           </p>
         </div>
       ) : null}
-    </dialog>
+    </Modal>
   );
 }

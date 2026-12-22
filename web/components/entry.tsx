@@ -13,5 +13,5 @@ export default function Entry() {
     const first = allowedWorkspaces(me.role, me.workspaceIds)[0] ?? ALL_WS;
     router.replace(hrefFor(first, 'dashboard'));
   }, [router]);
-  return <p>Loading…</p>;
+  return <p>Memuat…</p>;
 }

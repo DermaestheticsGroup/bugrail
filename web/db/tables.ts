@@ -1,6 +1,6 @@
 export type SyncedTable =
   | 'files' | 'file_shares' | 'testcases' | 'bugs' | 'bug_events'
-  | 'bug_status_master' | 'custom_field_defs' | 'activity_log' | 'tc_events' | 'scope_items';
+  | 'bug_status_master' | 'custom_field_defs' | 'activity_log' | 'tc_events' | 'scope_items' | 'bug_levels';
 export type TableKind = 'lww' | 'lww+status' | 'insert-only';
 
 export interface TableDef {
@@ -51,7 +51,7 @@ export const TABLES: Record<SyncedTable, TableDef> = {
   },
   activity_log: {
     name: 'activity_log', kind: 'insert-only', statusCols: [],
-    columns: ['id', 'ts', 'actor_email', 'actor_role', 'workspace_id', 'action', 'label', 'server_seq'],
+    columns: ['id', 'ts', 'actor_email', 'actor_role', 'workspace_id', 'action', 'label', 'evidence', 'server_seq'],
   },
   // Runs and review decisions per test case. Insert-only, so history is never overwritten (see lib/domain/review.ts).
   tc_events: {
@@ -62,6 +62,11 @@ export const TABLES: Record<SyncedTable, TableDef> = {
   scope_items: {
     name: 'scope_items', kind: 'lww', statusCols: [],
     columns: ['id', 'file_id', 'module', 'areas', 'hlc', 'deleted_at', 'updated_by', 'server_seq'],
+  },
+  // Severity and priority master (lib/domain/levels.ts).
+  bug_levels: {
+    name: 'bug_levels', kind: 'lww', statusCols: [],
+    columns: ['id', 'kind', 'name', 'sla_hours', 'sort_order', 'hlc', 'deleted_at', 'updated_by', 'server_seq'],
   },
 };
 

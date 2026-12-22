@@ -4,7 +4,10 @@ import { useEffect } from 'react';
 import { hrefFor, navBySlug, resolveScreen } from '@/lib/client/nav';
 import { useApp } from './app-provider';
 import Shell from './shell';
-import { Activity, Dashboard, Report, Summary } from './analytics-screens';
+import { Activity, Dashboard, Summary } from './analytics-screens';
+import MasterLevel from './level-screen';
+import Report from './report-screen';
+import ReportQa from './reportqa-screen';
 import ImportExport from './import-export-screen';
 import { Later } from './screens';
 import { MasterStatus, Roles, Settings, Users, Workspaces } from './admin-screens';
@@ -36,7 +39,7 @@ export default function ScreenHost() {
   return (
     <Shell ws={ws} slug={slug}>
       <BugHashShim ws={ws} />
-      {slug === 'dashboard' ? <Dashboard ws={ws} /> : slug === 'summary' ? <Summary ws={ws} /> : slug === 'report' ? <Report ws={ws} /> : slug === 'activity' ? <Activity ws={ws} /> : slug === 'import-export' ? <ImportExport ws={ws} /> : slug === 'master/status' ? <MasterStatus /> : slug === 'settings' ? <Settings /> : slug === 'users' ? <Users /> : slug === 'roles' ? <Roles /> : slug === 'workspaces' ? <Workspaces /> : slug === 'bugs' ? <BugScreen ws={ws} rest={rest} /> : slug === 'testcases' ? <TestcaseScreen ws={ws} fileId={rest[0] ? decodeURIComponent(rest[0]) : null} /> : <Later title={nav?.title ?? slug} />}
+      {slug === 'dashboard' ? <Dashboard ws={ws} /> : slug === 'summary' ? <Summary ws={ws} /> : slug === 'report' ? <Report ws={ws} /> : slug === 'activity' ? <Activity /> : slug === 'import-export' ? <ImportExport ws={ws} /> : slug === 'reportqa' ? <ReportQa ws={ws} /> : slug === 'master/status' ? <MasterStatus /> : slug === 'master/level' ? <MasterLevel /> : slug === 'settings' ? <Settings /> : slug === 'users' ? <Users /> : slug === 'roles' ? <Roles /> : slug === 'workspaces' ? <Workspaces /> : slug === 'bugs' ? <BugScreen ws={ws} rest={rest} /> : slug === 'testcases' ? <TestcaseScreen ws={ws} fileId={rest[0] ? decodeURIComponent(rest[0]) : null} /> : <Later title={nav?.title ?? slug} />}
     </Shell>
   );
 }

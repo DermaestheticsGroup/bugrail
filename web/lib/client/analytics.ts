@@ -2,7 +2,10 @@
 // Local rows are snake_case; the domain calcs (lib/domain/{report,notifications,status}.ts) take the legacy camelCase records,
 // so toDomain maps once. Bug statuses are codes; test case statuses keep their names.
 import type { Row } from '../db-types';
-import { normPriority } from '../domain/status';
+import { DEFAULT_LEVELS, distribution, levelName, resolveLevel } from '../domain/levels';
+import { wibDay } from '../domain/metrics';
+import { deriveReview, eventTime, type TcEvent } from '../domain/review';
+import { readExtra, type Levels } from './bug-model';
 
 const text = (v: unknown) => (typeof v === 'string' ? v : '');
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -13,17 +16,34 @@ export const FILE_SCOPE_SQL = 'file_id IN (SELECT f.id FROM files f WHERE f.dele
 
 export interface Dom { tcs: Rec[]; bugs: Rec[]; files: Rec[] }
 
-export function toDomain(files: Row[], tcs: Row[], bugs: Row[], events: Row[]): Dom {
-  const byBug = new Map<string, Row[]>();
-  events.forEach((e) => { const k = text(e.bug_id); byBug.set(k, [...(byBug.get(k) ?? []), e]); });
+const groupBy = (rows: Row[], key: string) => {
+  const m = new Map<string, Row[]>();
+  for (const e of rows) { const k = text(e[key]), list = m.get(k); if (list) list.push(e); else m.set(k, [e]); }
+  return m;
+};
+
+// `tcEvents` adds the review decision and the last run to each test case; without them those fields stay empty.
+export function toDomain(files: Row[], tcs: Row[], bugs: Row[], events: Row[], levels: Levels = DEFAULT_LEVELS, tcEvents: Row[] = []): Dom {
+  const byBug = groupBy(events, 'bug_id');
+  const byTc = groupBy(tcEvents, 'testcase_id');
   const at = (a: Row, b: Row) => text(a.at).localeCompare(text(b.at)) || text(a.id).localeCompare(text(b.id));
   return {
     files: files.map((f) => ({ id: f.id, name: text(f.name), createdAt: text(f.created_at) })),
-    tcs: tcs.map((t) => ({ id: t.id, code: text(t.code), fileId: text(t.file_id), module: text(t.module), status: text(t.status), createdBy: text(t.created_by), executionDate: text(t.execution_date) })),
-    bugs: bugs.map((b) => {
-      const ev = (byBug.get(text(b.id)) ?? []).sort(at);
+    tcs: tcs.map((t) => {
+      const v = deriveReview((byTc.get(text(t.id)) ?? []) as unknown as TcEvent[]);
+      const decided = v.state === 'approved' || v.state === 'rejected' || v.state === 'returned' ? v.lastReview : null;
       return {
-        id: b.id, code: text(b.code), fileId: text(b.file_id), title: text(b.title), module: text(b.module), severity: text(b.severity), priority: text(b.priority),
+        id: t.id, code: text(t.code), fileId: text(t.file_id), module: text(t.module), status: text(t.status), createdBy: text(t.created_by), createdAt: text(t.created_at),
+        executionDate: text(t.execution_date), testCase: text(t.test_case), scenario: text(t.scenario),
+        executedBy: text(v.lastRun?.email), lastRunAt: v.lastRun ? eventTime(v.lastRun) : '',
+        approval: decided ? { result: text(decided.decision), by: text(decided.email), at: eventTime(decided), note: text(decided.note) } : null,
+      };
+    }),
+    bugs: bugs.map((b) => {
+      const ev = (byBug.get(text(b.id)) ?? []).slice().sort(at);
+      const x = readExtra(b);
+      return {
+        id: b.id, code: text(b.code), fileId: text(b.file_id), title: text(b.title), module: text(b.module), severity: text(b.severity), severityCode: resolveLevel(levels.severity, b.severity)?.code ?? '', priority: levelName(levels.priority, b.priority), dueDate: x.dueDate, dueDateBy: x.dueDateBy,
         status: text(b.status_code), tester: text(b.tester), assignee: text(b.assignee), reportDate: text(b.report_date),
         activity: ev.filter((e) => e.kind === 'status').map((e) => ({ at: text(e.at), email: text(e.email), from: text(e.from_status), to: text(e.to_status), note: text(e.note) })),
         assignments: ev.filter((e) => e.kind === 'assignment').map((e) => ({ at: text(e.at), by: text(e.email), to: text(e.assignee) })),
@@ -42,21 +62,39 @@ export function filterTcs(tcs: Rec[], f: RangeFilter): Rec[] {
 }
 export function filterBugRange(bugs: Rec[], f: RangeFilter, ignoreFile = false): Rec[] {
   return bugs.filter((b) => {
-    const day = b.reportDate ? String(b.reportDate).slice(0, 10) : '';
+    const day = wibDay(String(b.reportDate ?? ''));
     return (ignoreFile || !f.fileId || b.fileId === f.fileId) && (!f.module || b.module === f.module) && (!f.tester || b.tester === f.tester)
       && !(f.dateFrom && day && day < f.dateFrom) && !(f.dateTo && day && day > f.dateTo);
   });
 }
 
-export function dashStats(tcs: Rec[], bugs: Rec[]) {
+export function dashStats(tcs: Rec[], bugs: Rec[], levels: Levels = DEFAULT_LEVELS) {
   const n = (arr: Rec[], key: string, val: string) => arr.filter((x) => x[key] === val).length;
   return {
     totalModule: new Set(tcs.map((t) => t.module).filter(Boolean)).size,
     totalTC: tcs.length, passed: n(tcs, 'status', 'Passed'), failed: n(tcs, 'status', 'Failed'), blocked: n(tcs, 'status', 'Blocked'),
     notrun: n(tcs, 'status', 'Open'), retest: n(tcs, 'status', 'Retest'),
-    totalBug: bugs.length, critical: n(bugs, 'severity', 'Critical'), high: n(bugs, 'severity', 'High'), medium: n(bugs, 'severity', 'Medium'), low: n(bugs, 'severity', 'Low'),
-    urgent: bugs.filter((b) => normPriority(b.priority) === 'Urgent').length, prioHigh: n(bugs, 'priority', 'High'), prioMedium: n(bugs, 'priority', 'Medium'), prioLow: n(bugs, 'priority', 'Low'),
+    totalBug: bugs.length,
+    severity: distribution(levels.severity, bugs.map((b) => b.severity)), priority: distribution(levels.priority, bugs.map((b) => b.priority)),
   };
+}
+
+/* Review totals. Decided = the decision still stands (a rerun puts the case back in the queue). Only a Passed case can be
+   approved, so "pending" is Passed without a decision. With a range, decisions count on the WIB day they were made. */
+export interface ApprovalCounts { approved: number; rejected: number; pending: number; ready: number }
+export function approvalCounts(tcs: Rec[], from = '', to = ''): ApprovalCounts {
+  const c = { approved: 0, rejected: 0, pending: 0, ready: 0 };
+  for (const t of tcs) {
+    if (!t.approval) { if (t.status === 'Passed') c.pending++; continue; }
+    const day = wibDay(t.approval.at);
+    if ((from && day < from) || (to && day > to)) continue;
+    if (t.approval.result === 'approved') c.approved++; else c.rejected++;
+  }
+  c.ready = c.approved + c.rejected + c.pending;
+  return c;
+}
+export function approvalBars(tcs: Rec[]): ({ module: string } & ApprovalCounts)[] {
+  return [...new Set(tcs.map((t) => t.module).filter(Boolean))].map((m) => ({ module: m as string, ...approvalCounts(tcs.filter((t) => t.module === m)) })).filter((m) => m.ready).slice(0, 8);
 }
 
 // Progress per module for the stacked bar: at most 8 modules, in first-seen order, as the legacy chart.
@@ -116,13 +154,13 @@ export function buildAnalysis(tcs: Rec[], bugs: Rec[], resolution: { resolvedCou
 
   if (!bugs.length) findings.push('Tidak ada bug tercatat pada rentang filter ini.');
   else {
-    const sev = (s: string) => bugs.filter((b) => b.severity === s).length;
+    const sev = (s: string) => bugs.filter((b) => (b.severityCode || String(b.severity).toUpperCase()) === s).length;
     const open = bugs.filter((b) => OPEN_CODES.includes(b.status)).length;
     const reopened = bugs.filter((b) => b.status === 'REOPENED').length;
     const closed = bugs.filter((b) => b.status === 'CLOSED').length;
     findings.push(`${open} bug masih terbuka (Open/Assigned/Reopened), ${closed} bug sudah Closed dari total ${bugs.length} bug.`);
-    if (sev('Critical')) { findings.push(`${sev('Critical')} bug berseverity Critical tercatat pada rentang ini.`); recs.push(`Prioritaskan ${sev('Critical')} bug Critical untuk diperbaiki sebelum rilis berikutnya, potensi dampak tinggi ke pengguna.`); }
-    if (sev('High')) findings.push(`${sev('High')} bug berseverity High menunggu perbaikan.`);
+    if (sev('CRITICAL')) { findings.push(`${sev('CRITICAL')} bug berseverity Critical tercatat pada rentang ini.`); recs.push(`Prioritaskan ${sev('CRITICAL')} bug Critical untuk diperbaiki sebelum rilis berikutnya, potensi dampak tinggi ke pengguna.`); }
+    if (sev('HIGH')) findings.push(`${sev('HIGH')} bug berseverity High menunggu perbaikan.`);
     if (reopened) { findings.push(`${reopened} bug berstatus Reopened, menandakan perbaikan sebelumnya belum tuntas.`); recs.push('Telusuri root cause pada bug yang di-reopen agar fix berikutnya tidak berulang gagal.'); }
 
     const rounds = bugs.map((b) => ({ id: b.code || b.id, title: b.title, count: (b.activity as Rec[]).filter((a) => a.to === 'REOPENED' || a.to === 'RETEST').length }))
@@ -161,6 +199,7 @@ export function actionGroupOf(action: string): string {
   if (action.startsWith('testcase_')) return 'testcase';
   if (action.startsWith('bugreport_')) return 'bugreport';
   if (action.startsWith('tc_file_') || action.startsWith('bug_file_')) return 'file';
+  if (action.startsWith('master_')) return 'master';
   if (action.startsWith('user_') || action.startsWith('role_') || action.startsWith('workspace_')) return 'usermanagement';
   return 'other';
 }

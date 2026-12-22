@@ -2,7 +2,7 @@
 
 - **Status:** Design approved in conversation 2026-10-13; written spec awaiting review. Implementation starts with Phase 0 (gate G0).
 - **Supersedes:** `specs/2026-08-11-bugrail-next-migration-design.md` (Postgres/Prisma, never built) and the four plans in `docs/migration-plan/` (Mongo v1/v2, Turso v1/v2). The Turso v2 plan is the main source; this spec keeps its schema, clock and write rules and replaces its transport.
-- **Decisions:** [ADR-001](../../adr/ADR-001-self-hosted-turso-own-sync.md) transport, [ADR-002](../../adr/ADR-002-lww-by-hlc.md) conflicts, [ADR-003](../../adr/ADR-003-workspace-isolation.md) isolation, [ADR-004](../../adr/ADR-004-bun-runtime.md) runtime (Proposed until G0).
+- **Decisions:** [ADR-001](../../adr/ADR-001-self-hosted-turso-own-sync.md) transport, [ADR-002](../../adr/ADR-002-lww-by-hlc.md) conflicts, [ADR-003](../../adr/ADR-003-workspace-isolation.md) isolation, [ADR-004](../../adr/ADR-004-bun-runtime.md) runtime (Proposed until G0), [ADR-007](../../adr/ADR-007-legacy-port-and-data-migration.md) later legacy features and data migration. Where this spec and ADR-007 differ, ADR-007 holds.
 - **Cross-checked against:** commit `33e1e49`, `@tursodatabase/database@0.8.3`, `@tursodatabase/database-wasm@0.8.3`, `next@16.4.0` docs (backend-for-frontend, instant navigation, offline support, `useOffline`).
 
 ## Goal
@@ -193,7 +193,7 @@ The client applies `server` rows through the merge, removes accepted and rejecte
 | `files` update/tombstone | file's current `workspace_id` is one of the user's workspaces; changing `workspace_id` is admin-only |
 | `file_shares` | user's workspaces include the file's owner workspace, and `can(testcase_fileShare)` |
 | `testcases` | file is visible to the user, and `testcase_create`/`_update`/`_delete` matches the change |
-| `bugs` | file is visible, and `bugreport_create`/`_update`/`_delete`; a status-or-priority-only change also passes with `bugreport_updateStatusPriority`; status transitions re-checked with the ported `statusTransitionRule` |
+| `bugs` | file is visible, and `bugreport_create`/`_update`/`_delete`; a status-only change also passes with `bugreport_updateStatusPriority`; priority, due date and closing: see ADR-007; status transitions re-checked with the ported `statusTransitionRule` |
 | `bug_events` | parent bug is visible |
 | `activity_log` | `actor_email` equals the session user's email |
 | `bug_status_master`, `custom_field_defs` | `can(master)` / `can(settings)` |
@@ -256,15 +256,15 @@ A vendor account is a normal user whose `workspace_ids` is just the vendor's wor
 - Field normalization follows the Mongo v2 inventory: `status 'Not Run' → 'Open'`, `priority Highest/Critical → Urgent`.
 - Status names → codes. Unknown names (for example legacy `'Reopened'` in activity) get master rows with codes from the `masterstatus.js` rule.
 - `activity[]`, `comments[]` and `assignments[]` → `bug_events`. `sharedWith[]` → `file_shares`.
-- Unmapped fields → `extra`. Existing ids and codes are kept, including legacy duplicate codes (reported, not renumbered).
+- Unmapped fields → `extra`. Existing ids are kept, and so are codes, except duplicates (ADR-007).
 - Settings split: `users` (plaintext passwords → scrypt hashes), `workspaces`, `roles` with `rolePermissions`, `bug_status_master`, `custom_field_defs`, Gemini key → `secrets`. `theme` becomes local-only.
 - **Files with no `workspaceId`** (visible to everyone today, `workspace.js:73`) move into a new **"Internal"** workspace. Every non-vendor user is added to it, so internal staff keep seeing those files and vendors don't. The report lists every moved file so an admin can re-home or share it.
 - Every `hlc` is one migration HLC with deviceId `migrate`; every row gets a `server_seq`.
-- The script prints a report: counts per table, duplicate codes per scope, files moved to Internal, users hashed.
+- The script prints a report: counts per table, renumbered records, files moved to Internal, users hashed.
 
 `scripts/export-turso-to-kv.ts` is the reverse for rollback: codes back to names, events back into embedded arrays, Internal files back to no workspace. Users who existed at cutover get their old plaintext password back from `kv_store.qa_settings` (untouched until MongoDB is retired); users created after cutover get a temporary password printed for the admin.
 
-**Gate:** on a restored production dump, migrate then export and diff against the original blobs. Row counts match. For each bug, timeline events = `activity.length + comments.length + assignments.length`. Codes are identical. The diff is empty except for normalized fields, Internal assignment and passwords. Every migrated user can log in with their old password.
+**Gate:** on a restored production dump, migrate then export and diff against the original blobs. Row counts match. For each bug, timeline events = `activity.length + comments.length + assignments.length`. The diff is empty once the intentional changes are applied to the source; passwords are not compared (`scripts/verify-migration.ts`, ADR-007). Every migrated user can log in with their old password.
 
 ## Operations
 

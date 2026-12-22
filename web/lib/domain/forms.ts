@@ -1,8 +1,8 @@
-// Ported verbatim from qa-app/js/utils.js; behavior unchanged. Typed loosely at the edges.
+// Ported from qa-app/js/utils.js. Typed loosely at the edges.
+export const BUG_TITLE_MAX = 225;
 export const BUG_FORM = {
   PLATFORMS: ['Web', 'Mobile App', 'Desktop', 'API'],
   ENVIRONMENTS: ['Local', 'Development', 'Staging', 'UAT', 'Production'],
-  PRIORITIES: ['Urgent', 'High', 'Medium', 'Low'],
   // Browser only matters on Web, Device only on Mobile App.
   conditionalFields(platform?: string){ return { browser: platform === 'Web', device: platform === 'Mobile App' }; },
   /* d: form values as plain text. full = create (every required field);
@@ -12,7 +12,7 @@ export const BUG_FORM = {
     const e: Record<string, string> = {};
     const len = (v: unknown) => String(v || '').trim().length;
     const title = len(d.title);
-    if (title < 5 || title > 150) e.title = 'Bug Title wajib diisi, 5–150 karakter.';
+    if (title < 5 || title > BUG_TITLE_MAX) e.title = `Bug Title wajib diisi, 5–${BUG_TITLE_MAX} karakter.`;
     if (len(d.actualResult) < 5) e.actualResult = 'Actual Result wajib diisi, minimal 5 karakter.';
     if (len(d.description) > 2000) e.description = 'Maksimal 2000 karakter.';
     const bad = String(d.attachments || '').split('\n').map(s => s.trim()).filter(Boolean).find((l: string) => {
@@ -55,7 +55,7 @@ export const TC_IMPORT = {
     testData: ['testdata', 'data', 'datauji'],
     expectedResult: ['expectedresult', 'expectedresults', 'expected', 'hasilyangdiharapkan', 'hasildiharapkan', 'ekspektasi'],
     typeTest: ['typetest', 'testtype', 'type', 'tipe', 'tipetest', 'jenistest'],
-    evidence: ['evidence', 'bukti', 'evidencelink', 'linkevidence', 'attachment', 'attachments', 'lampiran', 'screenshot'],
+    evidence: ['evidence', 'bukti', 'evidencelink', 'linkevidence', 'buktilink', 'linkbukti', 'attachment', 'attachments', 'lampiran', 'screenshot'],
     status: ['status', 'statustest', 'statuseksekusi'],
     actualResult: ['actualresult', 'actual', 'hasilaktual'],
     // Identity for re-import: the stable internal key first, the display code second (see lib/client/io.ts planImport).

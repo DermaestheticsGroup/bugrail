@@ -39,8 +39,9 @@ describe('role permission matrix on push', () => {
     expect(await one(USERS.admin, 'bugs', bug('n3', { status_code: 'CLOSED' }))).toBe('ok');
   });
 
-  test('pm_ba may change status and priority only', async () => {
-    expect(await one(USERS.pm, 'bugs', bug('b1', { priority: 'High', status_code: 'IN_PROGRESS', status_hlc: h(5), hlc: h(5) }))).toBe('ok');
+  test('pm_ba may change priority only, not status or text', async () => {
+    expect(await one(USERS.pm, 'bugs', bug('b1', { priority: 'High', hlc: h(5) }))).toBe('ok');
+    expect(await one(USERS.pm, 'bugs', bug('b1', { priority: 'High', status_code: 'IN_PROGRESS', status_hlc: h(6), hlc: h(6) }))).toBe('not allowed: bugreport_update');
     expect(await one(USERS.pm, 'bugs', bug('b1', { title: 'renamed', hlc: h(6) }))).toBe('not allowed: bugreport_update');
   });
 

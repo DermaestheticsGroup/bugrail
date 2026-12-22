@@ -9,6 +9,7 @@ import '@fontsource/poppins/700.css';
 import './styles/ds.css';
 import './styles/rewind.css';
 import './globals.css';
+import './styles/screens.css';
 import './print.css';
 import SwRegister from './sw-register';
 

@@ -83,13 +83,16 @@ test('ReportCalc: go-live verdicts, per-module, reasons, filters, reopen, speed,
   // Speed vs SLA
   const day = 864e5, t0 = Date.parse('2026-01-01T00:00:00Z');
   const at = (d: number) => new Date(t0 + d * day).toISOString();
+  const due = (d: number) => at(d).slice(0, 16); // as the form stores it: WIB, no zone
   const sp = ReportCalc.speedStats([
-    bug('Critical', 'CLOSED', { reportDate: at(0), activity: [{ to: 'CLOSED', at: at(0.5) }] }), // on time
-    bug('High', 'CLOSED', { reportDate: at(0), activity: [{ to: 'CLOSED', at: at(5) }] }),       // late (SLA 3)
-    bug('Low', 'CLOSED', { reportDate: at(0) }),                                                   // unmeasured
-    bug('Medium', 'OPEN', { reportDate: at(0) }),                                                  // overdue at day 10
-    bug('Low', 'OPEN', { reportDate: at(0) })                                                      // within 14d
+    bug('Critical', 'CLOSED', { priority: 'Urgent', dueDate: due(1), reportDate: at(0), activity: [{ to: 'CLOSED', at: at(0.5) }] }), // on time
+    bug('High', 'CLOSED', { priority: 'High', dueDate: due(3), reportDate: at(0), activity: [{ to: 'CLOSED', at: at(5) }] }),         // late
+    bug('Low', 'CLOSED', { priority: 'Low', dueDate: due(14), reportDate: at(0) }),                                                      // unmeasured: no closed event
+    bug('Medium', 'OPEN', { priority: 'Medium', dueDate: due(7), reportDate: at(0) }),                                                  // overdue at day 10
+    bug('Low', 'OPEN', { priority: 'Low', dueDate: due(14), reportDate: at(0) }),                                                       // still in time
+    bug('Low', 'OPEN', { reportDate: at(0) })                                                                                          // no due date: not judged
   ], t0 + 10 * day);
+  assert.deepStrictEqual([sp.byPriority.Urgent.onTime, sp.byPriority.High.count, sp.byPriority.High.onTime], [1, 1, 0]);
   assert.strictEqual(sp.measured, 2);
   assert.strictEqual(sp.unmeasured, 1);
   assert.strictEqual(sp.onTimePct, 50);

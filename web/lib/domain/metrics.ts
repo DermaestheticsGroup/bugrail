@@ -11,6 +11,9 @@ export function wibDay(iso: string): string {
   return Number.isNaN(t) ? '' : new Date(t + WIB_OFFSET_MS).toISOString().slice(0, 10);
 }
 
+// Today's date at the office. Never `toISOString().slice(0, 10)`: until 07:00 WIB that is still yesterday.
+export const wibToday = (now = Date.now()): string => wibDay(new Date(now).toISOString());
+
 export interface DayStats {
   day: string;
   submitted: number; // distinct test cases with a non-Open run that day (vendor output)
