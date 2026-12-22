@@ -53,3 +53,5 @@ server/test/
 /data/
 # Local experiments
 /spike/
+# Local-only tools and notes
+/local/
