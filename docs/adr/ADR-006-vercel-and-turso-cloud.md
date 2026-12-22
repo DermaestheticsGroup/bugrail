@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted (2026-10-25)
+Accepted (2026-10-25). The Basic Auth part is superseded by [ADR-009](ADR-009-app-login-only.md).
 
 ## Date
 

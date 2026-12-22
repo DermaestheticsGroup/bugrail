@@ -1,24 +1,18 @@
 import { expect, test } from 'bun:test';
-import { basicAuthOk } from '../proxy';
+import { NextRequest } from 'next/server';
+import { proxy } from '../proxy';
 
-const b = (s: string) => `Basic ${btoa(s)}`;
+const get = (path: string, cookie?: string) => proxy(new NextRequest(`https://bugrail.test${path}`, cookie ? { headers: { cookie } } : undefined));
 
-test('basic auth is off unless both credentials are set', () => {
-  expect(basicAuthOk(null, '', '')).toBe(true);
-  expect(basicAuthOk(null, 'u', '')).toBe(true);
+test('a page load without a session goes to the app login, never to a browser password prompt', () => {
+  const r = get('/w/ws-1/bugs');
+  expect(r.status).toBe(307);
+  expect(r.headers.get('location')).toBe('https://bugrail.test/login');
+  expect(r.headers.get('www-authenticate')).toBeNull();
 });
 
-test('basic auth checks the header', () => {
-  expect(basicAuthOk(null, 'u', 'p')).toBe(false);
-  expect(basicAuthOk(b('u:x'), 'u', 'p')).toBe(false);
-  expect(basicAuthOk('Bearer abc', 'u', 'p')).toBe(false);
-  expect(basicAuthOk(b('u:pp'), 'u', 'p')).toBe(false);
-  expect(basicAuthOk(b('u:'), 'u', 'p')).toBe(false);
-  expect(basicAuthOk(b('u:p'), 'u', 'p')).toBe(true);
-});
-
-test('basic auth rejects invalid base64 and decodes UTF-8 credentials', () => {
-  expect(basicAuthOk('Basic !!!', 'u', 'p')).toBe(false);
-  const utf8 = `Basic ${Buffer.from('u:pässwörd').toString('base64')}`;
-  expect(basicAuthOk(utf8, 'u', 'pässwörd')).toBe(true);
+test('a page load with a session cookie passes', () => {
+  const r = get('/', 'bugrail_session=x');
+  expect(r.headers.get('location')).toBeNull();
+  expect(r.headers.get('x-middleware-next')).toBe('1');
 });
