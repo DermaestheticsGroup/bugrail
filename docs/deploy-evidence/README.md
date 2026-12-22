@@ -1,5 +1,7 @@
 # Vercel + Turso deploy evidence (ADR-006)
 
+Recorded in October 2026. The site has since dropped HTTP Basic Auth ([ADR-009](../adr/ADR-009-app-login-only.md)).
+
 | Item | Value |
 |---|---|
 | Preview | `bugrail-rn0zepm6w-envision-labs-projects-71c0945a.vercel.app` (Vercel SSO-protected + Basic Auth) |
