@@ -2,11 +2,11 @@ import { beforeEach, describe, expect, test } from 'bun:test';
 import { connect } from '@tursodatabase/database';
 import { applyMigrations } from '../db/migrate';
 import { createClock } from '../lib/hlc';
-import { createFile, createTestcase, type Ctx } from '../lib/client/repo';
+import { createFile, createTestcase, upsertRow, type Ctx } from '../lib/client/repo';
 import { BugFormError, addComment, bugTimeline, changeStatus, deleteBugs, emptyBugForm, saveBug, type BugForm } from '../lib/client/bugs';
-import { QA_BLOCK_MESSAGE, boardColumns, bugSortColumn, defaultBugUi, filterBugs, inferPlatform, readExtra, reopenCount, similarBugs, statusMaster, statusName, statusRule, tcPrefill } from '../lib/client/bug-model';
+import { QA_BLOCK_MESSAGE, boardColumns, bugSortColumn, defaultBugUi, dueInput, filterBugs, inferPlatform, readExtra, reopenCount, similarBugs, statusMaster, statusName, statusRule, tcPrefill } from '../lib/client/bug-model';
 import { DEFAULT_STATUS_MASTER } from '../lib/domain/status';
-import { pullAll, pushOutbox, type Transport } from '../lib/sync/client';
+import { localWrite, pullAll, pushOutbox, type Transport } from '../lib/sync/client';
 import { pull, push } from '../lib/sync/server';
 import { USERS, seedUsers } from '../lib/sync/users';
 import type { Db, Row } from '../lib/db-types';
@@ -144,8 +144,69 @@ describe('server agreement', () => {
     expect(r2!.rejected.map((x) => x.reason)).toContain('status transition not allowed');
   });
 });
+
+describe('closing a bug passes its linked test case, however the outbox is cut', () => {
+  const proof = { note: 'fixed', attachment: 'http://e/proof' };
+  let bugId: string, tcId: string, admin: Ctx;
+  const tcNow = async () => { const r = await server.get('SELECT status, evidence FROM testcases WHERE id = ?', tcId); return [r.status, r.evidence]; };
+  beforeEach(async () => {
+    admin = { db: local, clock: ctx.clock, email: USERS.admin.email, role: 'admin' };
+    tcId = String((await createTestcase(ctx, fid, { module: 'Login', scenario: 's' })).id);
+    bugId = String((await create({ test_case_id: tcId })).id);
+    await changeStatus(admin, [bugId], 'IN_PROGRESS', null, dev);
+    while (await pushOutbox(local, t('admin')));
+    expect((await tcNow())[0]).toBe('Open');
+  });
+  const fill = async (n: number) => {
+    for (let i = 0; i < n; i++) await localWrite(local, 'activity_log', { id: `fill-${i}`, ts: '2026-01-01', actor_email: USERS.admin.email, action: 'x', label: 'x', workspace_id: 'ws-a' });
+  };
+  const pushAll = async () => {
+    const sizes: number[] = [];
+    const spy: Transport = { ...t('admin'), push: (rows) => { sizes.push(rows.length); return push(server, USERS.admin, rows); } };
+    while (await pushOutbox(local, spy));
+    return sizes;
+  };
+
+  test.each([[498, [500, 1]], [499, [499, 3]], [500, [500, 3]]])('%i rows queued before the move', async (n, sizes) => {
+    await fill(n);
+    await changeStatus(admin, [bugId], 'CLOSED', proof, dev); // the bug, its event and one activity line
+    expect(await pushAll()).toEqual(sizes);
+    expect(await tcNow()).toEqual(['Passed', 'http://e/proof']);
+  });
+  test('a bug edited long before the move takes its event along', async () => {
+    await saveBug(admin, { fileId: fid, bugId, form: form({ test_case_id: tcId, status_code: 'IN_PROGRESS', title: 'Edited while offline' }), isQA: false, firstStatus: 'OPEN' });
+    await fill(600);
+    await changeStatus(admin, [bugId], 'CLOSED', proof, dev);
+    const sizes = await pushAll();
+    expect(Math.max(...sizes)).toBeLessThanOrEqual(500);
+    expect(sizes.reduce((a, b) => a + b, 0)).toBe(604);
+    expect(await tcNow()).toEqual(['Passed', 'http://e/proof']);
+  });
+  test.each(['board', 'form'])('a push that starts right after the first write (%s)', async (via) => {
+    const pushes: Promise<unknown>[] = [];
+    const eager: Ctx = { ...admin, afterWrite: () => { if (!pushes.length) pushes.push(pushOutbox(local, t('admin'))); } };
+    if (via === 'board') await changeStatus(eager, [bugId], 'CLOSED', proof, dev);
+    else await saveBug(eager, { fileId: fid, bugId, form: form({ test_case_id: tcId, status_code: 'CLOSED' }), change: proof, ...dev, firstStatus: 'OPEN' });
+    await Promise.all(pushes);
+    await pushAll();
+    expect(await tcNow()).toEqual(['Passed', 'http://e/proof']);
+  });
+});
+
+describe('a due date stored without a time', () => {
+  test.each([false, true])('stays as stored when only other fields are saved (limited: %p)', async (limited) => {
+    const b = await create({ priority: 'High' });
+    await upsertRow(ctx, 'bugs', String(b.id), { extra: JSON.stringify({ dueDate: '2026-03-01', dueDateBy: 'pm@x.test' }) });
+    const save = (due_date: string) => saveBug(ctx, { fileId: fid, bugId: String(b.id), form: form({ title: 'Only the title changed', priority: 'High', due_date }), limited, isQA: false, firstStatus: 'OPEN', canPriority: true });
+    expect(dueInput('2026-03-01')).toBe('2026-03-01T23:59');
+    await save('2026-03-01T23:59');
+    expect(readExtra(await row(b.id))).toMatchObject({ dueDate: '2026-03-01', dueDateBy: 'pm@x.test' });
+    expect(await local.all("SELECT label FROM activity_log WHERE label LIKE '%priority%'")).toEqual([]);
+    await save('2026-03-02T10:00');
+    expect(readExtra(await row(b.id))).toMatchObject({ dueDate: '2026-03-02T10:00', dueDateBy: 'alice@bugrail.test' });
+  });
+});
 async function upsertDirect(db: Db, id: string, code: string) {
-  const { localWrite } = await import('../lib/sync/client');
   const cur = (await db.get('SELECT * FROM bugs WHERE id = ?', id)) as Row;
   const clock = createClock('z');
   await localWrite(db, 'bugs', { ...cur, status_code: code, status_hlc: clock.now(), hlc: clock.now() });

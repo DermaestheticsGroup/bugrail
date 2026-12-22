@@ -4,8 +4,8 @@ import { normalizeEmail } from '../domain/auth';
 import { suggestDue, type Level } from '../domain/levels';
 import { textToStepsHtml } from '../domain/steps';
 import type { Row } from '../db-types';
-import { CLOSE_DENIED_MESSAGE, QA_BLOCK_MESSAGE, readExtra, statusRule, type BugExtra } from './bug-model';
-import { addEvent, logActivity, newId, softDelete, upsertRow, type Ctx } from './repo';
+import { CLOSE_DENIED_MESSAGE, QA_BLOCK_MESSAGE, dueInput, readExtra, statusRule, type BugExtra } from './bug-model';
+import { addEvent, eventWrite, logActivity, newId, softDelete, upsertRow, upsertRows, type Ctx } from './repo';
 
 export interface BugForm {
   test_case_id: string | null; module: string; scenario: string; preconditions: string; test_data: string;
@@ -47,11 +47,17 @@ function checkMove(rows: Row[], to: string, change: StatusChange | null | undefi
   if (rule.needEvidence && !change?.attachment.trim()) throw new Error('Evidence wajib diisi untuk perubahan status ini.');
 }
 
+// A status move and its event are one write, so neither is ever sent without the other.
+const moveBug = (ctx: Ctx, b: Row, to: string, change: StatusChange | null | undefined, cols: Row = {}): Promise<Row[]> => upsertRows(ctx, [
+  { tbl: 'bugs', id: String(b.id), patch: { ...cols, status_code: to } },
+  eventWrite(ctx, String(b.id), 'status', { from_status: text(b.status_code), to_status: to, note: change?.note ?? '', attachment: change?.attachment ?? '' }),
+]);
+
 // Priority and due date with who set the due date, or what was stored when the user may not change them.
 function priorityCols(ctx: Ctx, f: BugForm, prev: Row | undefined, canPriority: boolean | undefined): { priority: string; due: BugExtra } {
   const old = readExtra(prev);
   if (canPriority === false) return { priority: text(prev?.priority), due: 'dueDate' in old ? { dueDate: old.dueDate, dueDateBy: old.dueDateBy } : {} };
-  if (f.due_date === (old.dueDate ?? '')) return { priority: f.priority, due: 'dueDate' in old ? { dueDate: old.dueDate, dueDateBy: old.dueDateBy } : {} };
+  if (f.due_date === dueInput(old.dueDate)) return { priority: f.priority, due: 'dueDate' in old ? { dueDate: old.dueDate, dueDateBy: old.dueDateBy } : {} };
   return { priority: f.priority, due: { dueDate: f.due_date, dueDateBy: f.due_date ? ctx.email : '' } };
 }
 
@@ -99,8 +105,7 @@ export async function saveBug(ctx: Ctx, o: SaveOpts): Promise<Row> {
   const from = text(prev!.status_code);
   const statusMoved = f.status_code !== from;
   if (statusMoved) checkMove([prev!], f.status_code, o.change, o);
-  const row = await upsertRow(ctx, 'bugs', id, { ...cols, ...(statusMoved ? { status_code: f.status_code } : {}) });
-  if (statusMoved) await addEvent(ctx, id, 'status', { from_status: from, to_status: f.status_code, note: o.change?.note ?? '', attachment: o.change?.attachment ?? '' });
+  const [row] = statusMoved ? await moveBug(ctx, prev!, f.status_code, o.change, cols) : [await upsertRow(ctx, 'bugs', id, cols)];
   if (normalizeEmail(prev!.assignee) !== normalizeEmail(f.assignee)) await addEvent(ctx, id, 'assignment', { assignee: f.assignee, email: ctx.email });
   await logActivity(ctx, wsId, 'bugreport_update', `Bug ${text(prev!.code) || id} diperbarui${statusMoved ? ` (status ${from} → ${f.status_code}${o.change?.note ? `: ${o.change.note}` : ''})` : ''}`);
   return row;
@@ -113,10 +118,7 @@ export async function changeStatus(ctx: Ctx, ids: string[], toCode: string, chan
   const moving = rows.filter((b) => b.status_code !== toCode);
   if (!moving.length) return 0;
   checkMove(moving, toCode, change, o);
-  for (const b of moving) {
-    await upsertRow(ctx, 'bugs', String(b.id), { status_code: toCode });
-    await addEvent(ctx, String(b.id), 'status', { from_status: b.status_code, to_status: toCode, note: change?.note ?? '', attachment: change?.attachment ?? '' });
-  }
+  for (const b of moving) await moveBug(ctx, b, toCode, change);
   const first = moving[0];
   await logActivity(ctx, await ws(ctx, String(first.file_id)), 'bugreport_update',
     moving.length === 1 ? `Bug ${text(first.code) || first.id} status diubah dari ${first.status_code} ke ${toCode}${change?.note ? `: ${change.note}` : ''}` : `${moving.length} bug status diubah menjadi ${toCode} (bulk)${change?.note ? `: ${change.note}` : ''}`);

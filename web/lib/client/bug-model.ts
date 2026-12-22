@@ -76,6 +76,9 @@ export function readExtra(row: Row | null | undefined): BugExtra {
   try { const v = row?.extra ? JSON.parse(String(row.extra)) : {}; return v && typeof v === 'object' && !Array.isArray(v) ? v : {}; } catch { return {}; }
 }
 
+// A stored due date as the form's date-time field shows it. An older date without a time means the end of that day.
+export const dueInput = (due: unknown): string => (typeof due !== 'string' ? '' : due.length === 10 ? `${due}T23:59` : due);
+
 // The fields lib/domain/levels.ts reads for due dates.
 export const dueFields = (b: Row) => ({ priority: b.priority, status: b.status_code, dueDate: readExtra(b).dueDate });
 

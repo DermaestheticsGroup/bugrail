@@ -9,7 +9,7 @@ import { stepsHtmlToText } from '@/lib/domain/steps';
 import { ALL_WS, hrefFor } from '@/lib/client/nav';
 import { BugFormError, addComment, bulkPriority, changeStatus, deleteBugs, emptyBugForm, saveBug, type BugForm, type StatusChange } from '@/lib/client/bugs';
 import {
-  boardColumns, bugCodeOf, defaultBugUi, dueFields, filterBugs, inferPlatform, readExtra, reopenCount, reportDay, similarBugs,
+  boardColumns, bugCodeOf, defaultBugUi, dueFields, dueInput, filterBugs, inferPlatform, readExtra, reopenCount, reportDay, similarBugs,
   statusName, statusRule, tcPrefill, CLOSE_DENIED_MESSAGE, QA_BLOCK_MESSAGE, type Levels,
 } from '@/lib/client/bug-model';
 import { effectiveSelection, paginate, uniqueValues } from '@/lib/client/testcase-model';
@@ -262,7 +262,7 @@ function BugFormView({ ws, fileId, bugId, tcId, master, levels, existing, onSave
         test_case_id: s(editing.test_case_id) || null, module: s(editing.module), scenario: s(x.scenario), preconditions: s(x.preconditions), test_data: s(x.testData),
         steps: stepsHtmlToText(s(editing.steps)), expected_result: s(editing.expected_result), useTcSteps: !!x.useTcSteps, useTcExpected: !!x.useTcExpected,
         tester: s(editing.tester), title: s(editing.title), description: s(editing.description), actual_result: s(editing.actual_result),
-        severity: s(editing.severity), priority: levelName(levels.priority, editing.priority), due_date: s(x.dueDate).length === 10 ? `${x.dueDate}T23:59` : s(x.dueDate), status_code: s(editing.status_code), environment: s(editing.environment),
+        severity: s(editing.severity), priority: levelName(levels.priority, editing.priority), due_date: dueInput(x.dueDate), status_code: s(editing.status_code), environment: s(editing.environment),
         build_version: s(editing.build_version), platform: inferPlatform(editing), os: s(x.os), browser: s(editing.browser), device: s(editing.device),
         attachments: s(editing.attachments), assignee: s(editing.assignee),
       };

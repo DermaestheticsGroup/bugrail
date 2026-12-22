@@ -48,7 +48,7 @@ export function legacyTcEvents(t: Rec): Row[] {
   return out;
 }
 
-const LEVEL_SETTING: Record<LevelKind, string> = { severity: 'bugSeverityMaster', priority: 'bugPriorityMaster' };
+export const LEVEL_SETTING: Record<LevelKind, string> = { severity: 'bugSeverityMaster', priority: 'bugPriorityMaster' };
 
 export const DEFAULT_FILE_ID = 'FILE-DEFAULT';
 export const INTERNAL_WS_ID = 'ws-internal';
