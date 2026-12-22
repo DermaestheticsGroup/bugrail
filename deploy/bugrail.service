@@ -5,17 +5,20 @@ After=network.target
 [Service]
 Type=simple
 User=itdev1
-WorkingDirectory=/opt/qa-monitor/web
+WorkingDirectory=/opt/bugrail/current
 EnvironmentFile=/etc/bugrail/bugrail.env
 Environment=NODE_ENV=production
-ExecStart=/usr/bin/node node_modules/next/dist/bin/next start -p 3001
-Restart=on-failure
-RestartSec=3
+# Its own Node 24: other apps on the server use the system Node. Only nginx may reach the port.
+ExecStart=/opt/bugrail/node/bin/node node_modules/next/dist/bin/next start -H 127.0.0.1 -p 3001
+Restart=always
+RestartSec=5
 # server.db is written under /var/lib/bugrail (StateDirectory).
 StateDirectory=bugrail
+StateDirectoryMode=0750
 ProtectSystem=strict
-# next start writes its cache here; the rest of /opt (the deployed code) is read-only to the service.
-ReadWritePaths=/opt/qa-monitor/web/.next/cache
+# next start writes its cache inside the release; everything else is read-only to the service.
+ReadWritePaths=/opt/bugrail/releases
+PrivateTmp=true
 NoNewPrivileges=true
 
 [Install]

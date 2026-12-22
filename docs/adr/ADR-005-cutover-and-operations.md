@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted (2026-10-14)
+Accepted (2026-10-14). The workflow, service path and in-place build are replaced by [ADR-011](ADR-011-prebuilt-release-beside-the-old-app.md).
 
 ## Date
 

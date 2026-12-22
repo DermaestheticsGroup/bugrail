@@ -13,39 +13,45 @@ Read-only on the server. Everything lands in `data/`, which is gitignored and ho
 3. `bun scripts/verify-migration.ts --from-json ../data/mongo/kv.json --db ../data/bugrail.db` exits 0 when every field matches.
 4. To look at it, serve a **copy** of `data/bugrail.db` (`BUGRAIL_DB_PATH`). Browser check: `scripts/legacy-port-e2e.cjs`, which writes data.
 
-## One-time VM setup
+## Build the release package
 
-1. Node 24 and Bun on the VM. `node -v` shows v24.
-2. `sudo install -d -m 700 /etc/bugrail`. Copy `deploy/bugrail.env.example` to `/etc/bugrail/bugrail.env`, set `SESSION_PASSWORD` (32+ random chars), `chmod 600`. Never set `BUGRAIL_DEV_AUTH`.
-3. Install the units (do not enable the new `bugrail.service` until the cutover step below):
-   `sudo cp deploy/bugrail-backup.service deploy/bugrail-backup.timer /etc/systemd/system/`
-4. The `itdev1` deploy user needs passwordless `sudo systemctl restart|is-active bugrail` (already true for the old service).
-5. `sudo install -d -o itdev1 -m 750 /var/backups/bugrail`.
-6. HTTPS in front of the app (the service worker and OPFS need a secure context). If a reverse proxy sets `X-Forwarded-For`, set `BUGRAIL_TRUSTED_PROXY=1`.
+The VM has too little memory for `next build`, and other apps use its Node. The package is built on a developer machine and brings its own Node 24. From a clean export of `main` (`git archive`), so no `.env` can slip in:
+
+1. In `web/`: `bun install --frozen-lockfile && bun run build`.
+2. In a new folder: `package.json` and `bun.lock`, then `bun install --frozen-lockfile --production --os linux --cpu x64`. Add `next.config.ts`, `tsconfig.json`, `public/`, `scripts/backup.mjs`, `.next/` without `cache`, and a file `REVISION` with the full commit hash.
+3. `tar --no-xattrs --exclude '*musl*' -czf <package>.tgz -C <folder> .`
+4. Download `node-v24.*-linux-x64.tar.xz` from nodejs.org and check it against `SHASUMS256.txt`.
 
 ## Cutover
 
-1. Announce the write freeze.
-2. Stop the old service: `sudo systemctl stop bugrail`.
-3. `mongodump` (keep it: it is the rollback source). Export `kv_store` as JSON (`kv.json`) and `notif_seen` as one JSON document per line (`notif_seen.ndjson`).
-4. Disable the old auto-deploy first, so a push to `main` cannot restart the new unit against an unbuilt `.next`: `gh workflow disable deploy.yml` (or Actions > Deploy BugRail > Disable workflow). Confirm no deploy run is in progress (`gh run list --workflow deploy.yml --limit 3`).
-5. Replace the unit: `sudo cp deploy/bugrail.service /etc/systemd/system/ && sudo systemctl daemon-reload`. Create the data directory the migration needs (the service creates it only when it starts): `sudo install -d -o itdev1 -m 750 /var/lib/bugrail`.
-6. Update the checkout and build as `itdev1`: `cd /opt/qa-monitor && git fetch origin main && git reset --hard origin/main && cd web && bun install --frozen-lockfile && bun run build`.
-7. Migrate into an empty DB (read the printed report: counts, renumbered records, files moved to Internal, users hashed):
-   `cd /opt/qa-monitor/web && bun scripts/migrate-kv-to-turso.ts --from-json /path/kv.json --notif-seen /path/notif_seen.ndjson --db /var/lib/bugrail/server.db --dry-run`
-   then again without `--dry-run`. It refuses a non-empty target. `--notif-seen` keeps each user's bell position.
-   Before starting the app, check the result: `bun scripts/verify-migration.ts --from-json /path/kv.json --db /var/lib/bugrail/server.db` must exit 0.
-8. `sudo systemctl enable --now bugrail && sudo systemctl enable --now bugrail-backup.timer`.
-9. Smoke test: 2 browsers, 1 device that goes offline mid-session and syncs after, 1 vendor account that sees only its own workspace. Log in as a migrated user with the old password.
-10. Run one backup by hand: `sudo systemctl start bugrail-backup.service`, then `journalctl -u bugrail-backup -n 5`. The line shows the file and row counts.
-11. Lift the freeze. From now on `Deploy BugRail web (manual)` in GitHub Actions deploys web/ (type `cutover`).
+One tool, `web/scripts/release-vm.ts`, run from `web/` with the VPN on. Every step takes the same start:
+
+`bun --env-file=<file with SSH_COMMAND, SSH_PASSWORD> scripts/release-vm.ts <step> --site <file in nginx sites-available> --host <public host name>`
+
+| Step | Users notice | What it does |
+|---|---|---|
+| `check` | nothing | read-only: sudo, disk, nginx file, running service |
+| `prepare --package <tgz> --node <tar.xz>` | nothing | puts the release, Node 24, settings and empty data folders in place, and starts the app once on port 3901 as a trial |
+| `cutover --yes` | a few minutes without BugRail | stops the old app, copies and verifies the data, starts the new app on port 3001, points nginx at it, takes the first backup |
+| `rollback --yes` | a short interruption | old service and nginx file back |
+
+1. `check`, then `prepare`.
+2. Announce the write freeze. Ask people to close BugRail tabs.
+3. `cutover --yes`. If any part fails, it puts the old app back by itself.
+4. Smoke test: 2 browsers, 1 device that goes offline and syncs after, 1 vendor account that sees only its own workspace. Everyone signs in again with the old password.
+5. Lift the freeze.
+
+The old app stays in `/opt/qa-monitor` and its MongoDB is not changed. New files: `/opt/bugrail` (release, Node, old settings in `rollback/`), `/etc/bugrail/bugrail.env` (created with a random `SESSION_PASSWORD`), `/var/lib/bugrail`, `/var/backups/bugrail`.
+
+The copied data stays on the developer machine in `data/mongo-cutover-<time>/` (gitignored, real user records).
+
+Not built yet: a step that updates a server already on the new app. `prepare` and `cutover` refuse to run there.
 
 ## Rollback (within 48 hours)
 
-1. Announce a freeze, `sudo systemctl stop bugrail`.
-2. `cd /opt/qa-monitor/web && MONGO_URI=... DB_NAME=... bun scripts/export-turso-to-kv.ts --db /var/lib/bugrail/server.db --original /path/kv.json --out /path/kv-back.json --print-temp-passwords --to-mongo --yes`. `--to-mongo --yes` overwrites `kv_store` in MongoDB with the exported blobs (the `mongodump` from cutover step 3 is the way back from that); without it nothing reaches MongoDB and the old app would start on pre-cutover data. (`--to-mongo` needs the `mongodb` driver on the machine and has not been run against a real MongoDB.) `--original` is the step 3 export: users who existed at cutover get their old password back from it; users created after cutover get a temporary password for the admin.
-3. Check out the last commit before the cutover into `/opt/qa-monitor`, restore the old unit from `server/`, `sudo systemctl start bugrail`. Re-enable the old auto-deploy: `gh workflow enable deploy.yml`.
-4. Browsers keep their local database. Clear site data in each browser, or the old app and the new local DB will disagree.
+1. `rollback --yes`. The old app returns with the data it had at the freeze.
+2. Work done in the new app after the cutover is **not** in the old app. It stays in `/var/lib/bugrail/server.db`. To carry it back, announce a freeze and run `scripts/export-turso-to-kv.ts` on a copy of that file with `--original <kv.json of the cutover>`; its `--to-mongo --yes` overwrites `kv_store` and has not been run against a real MongoDB.
+3. Browsers keep their local database. Clear site data in each browser before a second cutover.
 
 ## Restore a backup
 
@@ -61,7 +67,7 @@ Backups are `/var/backups/bugrail/server-YYYYMMDD.db`, kept 14 days, verified wi
 
 ## Retire (after 2 stable weeks)
 
-Final `mongodump`, then stop MongoDB, delete `qa-app/` and `server/`, and delete `.github/workflows/deploy.yml` (the old deploy, disabled since cutover).
+Final `mongodump`, then stop MongoDB and delete `/opt/qa-monitor`, `qa-app/` and `server/`.
 
 ## Operating notes
 
