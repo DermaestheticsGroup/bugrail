@@ -7,9 +7,9 @@ import { dueAt, isOverdue, levelColor, levelName, slaLabel, suggestDue } from '@
 import { userName } from '@/lib/domain/notifications';
 import { stepsHtmlToText } from '@/lib/domain/steps';
 import { ALL_WS, hrefFor } from '@/lib/client/nav';
-import { BugFormError, addComment, bulkPriority, changeStatus, deleteBugs, emptyBugForm, saveBug, type BugForm, type StatusChange } from '@/lib/client/bugs';
+import { BugFormError, addComment, bugForm, bulkPriority, changeStatus, deleteBugs, emptyBugForm, saveBug, type BugForm, type StatusChange } from '@/lib/client/bugs';
 import {
-  boardColumns, bugCodeOf, defaultBugUi, dueFields, dueInput, filterBugs, inferPlatform, readExtra, reopenCount, reportDay, similarBugs,
+  boardColumns, bugCodeOf, defaultBugUi, dueFields, filterBugs, readExtra, reopenCount, reportDay, similarBugs,
   statusName, statusRule, tcPrefill, CLOSE_DENIED_MESSAGE, QA_BLOCK_MESSAGE, type Levels,
 } from '@/lib/client/bug-model';
 import { effectiveSelection, paginate, uniqueValues } from '@/lib/client/testcase-model';
@@ -243,7 +243,7 @@ function BugFormView({ ws, fileId, bugId, tcId, master, levels, existing, onSave
   const linked = useLive('SELECT * FROM testcases WHERE id = ?', [s(editing?.test_case_id) || tcId || '']);
   const file = useLive('SELECT workspace_id FROM files WHERE id = ?', [fileId]);
   const [f, setF] = useState<BugForm | null>(null);
-  const initial = useRef('');
+  const loaded = useRef<BugForm | undefined>(undefined);
   const formRef = useRef<HTMLFormElement>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [msg, setMsg] = useState<string | null>(null);
@@ -257,21 +257,13 @@ function BugFormView({ ws, fileId, bugId, tcId, master, levels, existing, onSave
     if (f || !linked) return;
     let next: BugForm;
     if (editing) {
-      const x = readExtra(editing);
-      next = {
-        test_case_id: s(editing.test_case_id) || null, module: s(editing.module), scenario: s(x.scenario), preconditions: s(x.preconditions), test_data: s(x.testData),
-        steps: stepsHtmlToText(s(editing.steps)), expected_result: s(editing.expected_result), useTcSteps: !!x.useTcSteps, useTcExpected: !!x.useTcExpected,
-        tester: s(editing.tester), title: s(editing.title), description: s(editing.description), actual_result: s(editing.actual_result),
-        severity: s(editing.severity), priority: levelName(levels.priority, editing.priority), due_date: dueInput(x.dueDate), status_code: s(editing.status_code), environment: s(editing.environment),
-        build_version: s(editing.build_version), platform: inferPlatform(editing), os: s(x.os), browser: s(editing.browser), device: s(editing.device),
-        attachments: s(editing.attachments), assignee: s(editing.assignee),
-      };
+      next = { ...bugForm(editing), priority: levelName(levels.priority, editing.priority) };
     } else {
       const base = emptyBugForm(me.email, master[0]?.code ?? 'OPEN');
       const tc = tcId ? linked[0] : undefined;
       next = tc ? { ...base, test_case_id: String(tc.id), ...tcPrefill(tc), useTcSteps: !!tcPrefill(tc).steps, useTcExpected: !!tcPrefill(tc).expected_result } : base;
     }
-    initial.current = JSON.stringify(next);
+    loaded.current = next;
     setF(next);
   }, [linked, f]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -302,7 +294,7 @@ function BugFormView({ ws, fileId, bugId, tcId, master, levels, existing, onSave
   }
 
   async function requestClose() {
-    if (JSON.stringify(f) === initial.current) { onCancel(); return; }
+    if (JSON.stringify(f) === JSON.stringify(loaded.current)) { onCancel(); return; }
     const a = await choose({ title: 'Simpan perubahan?', message: 'Isian bug report belum disimpan.', confirmLabel: 'Simpan', extraLabel: 'Buang', cancelLabel: 'Lanjut edit' });
     if (a === 'extra') onCancel(); else if (a === 'confirm') formRef.current?.requestSubmit();
   }
@@ -328,14 +320,14 @@ function BugFormView({ ws, fileId, bugId, tcId, master, levels, existing, onSave
     setErrors({}); setMsg(null); setBusy(true);
     try {
       let change: StatusChange | null = null;
-      if (editing && f!.status_code !== s(editing.status_code)) {
+      if (editing && f!.status_code !== loaded.current?.status_code) {
         if (f!.status_code === 'CLOSED' && !c.canClose) { setMsg(CLOSE_DENIED_MESSAGE); return; }
         const rule = statusRule([editing], f!.status_code, c.isQA);
         if (!rule.ok) { setMsg(QA_BLOCK_MESSAGE); return; }
         change = rule.needNote ? await ask(`${bugCodeOf(editing)}: ${statusName(master, editing.status_code)} → ${statusName(master, f!.status_code)}`, rule.needEvidence) : { note: '', attachment: '' };
         if (!change) return; // the form stays open so nothing typed is lost
       }
-      await saveBug(app.ctx!, { fileId, bugId: bugId ?? undefined, form: f!, limited, isQA: c.isQA, canClose: c.canClose, canPriority: c.canPriority, change, firstStatus: master[0]?.code ?? 'OPEN' });
+      await saveBug(app.ctx!, { fileId, bugId: bugId ?? undefined, form: f!, loaded: loaded.current, limited, isQA: c.isQA, canClose: c.canClose, canPriority: c.canPriority, change, firstStatus: master[0]?.code ?? 'OPEN' });
       toast('success', creating ? 'Bug report dibuat.' : 'Bug report disimpan.');
       onSaved();
     } catch (x) {

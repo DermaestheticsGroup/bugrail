@@ -2,9 +2,9 @@
 import { BUG_FORM } from '../domain/forms';
 import { normalizeEmail } from '../domain/auth';
 import { suggestDue, type Level } from '../domain/levels';
-import { textToStepsHtml } from '../domain/steps';
+import { stepsHtmlToText, textToStepsHtml } from '../domain/steps';
 import type { Row } from '../db-types';
-import { CLOSE_DENIED_MESSAGE, QA_BLOCK_MESSAGE, dueInput, readExtra, statusRule, type BugExtra } from './bug-model';
+import { CLOSE_DENIED_MESSAGE, QA_BLOCK_MESSAGE, dueInput, inferPlatform, readExtra, statusRule, type BugExtra } from './bug-model';
 import { addEvent, eventWrite, logActivity, newId, softDelete, upsertRow, upsertRows, type Ctx } from './repo';
 
 export interface BugForm {
@@ -21,6 +21,19 @@ export const emptyBugForm = (tester: string, status: string): BugForm => ({
   environment: '', build_version: '', platform: '', os: '', browser: '', device: '', attachments: '', assignee: '',
 });
 
+// A stored bug as the form shows it.
+export function bugForm(b: Row): BugForm {
+  const x = readExtra(b);
+  return {
+    test_case_id: text(b.test_case_id) || null, module: text(b.module), scenario: text(x.scenario), preconditions: text(x.preconditions), test_data: text(x.testData),
+    steps: stepsHtmlToText(text(b.steps)), expected_result: text(b.expected_result), useTcSteps: !!x.useTcSteps, useTcExpected: !!x.useTcExpected,
+    tester: text(b.tester), title: text(b.title), description: text(b.description), actual_result: text(b.actual_result),
+    severity: text(b.severity), priority: text(b.priority), due_date: dueInput(x.dueDate), status_code: text(b.status_code), environment: text(b.environment),
+    build_version: text(b.build_version), platform: inferPlatform(b), os: text(x.os), browser: text(b.browser), device: text(b.device),
+    attachments: text(b.attachments), assignee: text(b.assignee),
+  };
+}
+
 export class BugFormError extends Error {
   constructor(public errors: Record<string, string>) { super(Object.values(errors)[0] ?? 'Invalid bug'); }
 }
@@ -28,6 +41,8 @@ export interface StatusChange { note: string; attachment: string }
 export interface MoveOpts { isQA: boolean; canClose?: boolean }
 export interface SaveOpts extends MoveOpts {
   fileId: string; bugId?: string; form: BugForm;
+  // The form as it was opened. A field still equal to it keeps the stored value, which a sync may have changed meanwhile.
+  loaded?: BugForm;
   // Only status, priority and due date may change: the user lacks bugreport_update.
   limited?: boolean; change?: StatusChange | null; firstStatus: string;
   // Holds bugreport_priority. Without it priority and due date stay as stored.
@@ -63,9 +78,10 @@ function priorityCols(ctx: Ctx, f: BugForm, prev: Row | undefined, canPriority: 
 
 export async function saveBug(ctx: Ctx, o: SaveOpts): Promise<Row> {
   const creating = !o.bugId;
-  const f = o.form;
   const prev = creating ? undefined : ((await ctx.db.get('SELECT * FROM bugs WHERE id = ? AND deleted_at IS NULL', o.bugId)) as Row | undefined);
   if (!creating && !prev) throw new Error('Bug ini sudah tidak ada.');
+  const edited = Object.fromEntries(Object.entries(o.form).filter(([k, v]) => v !== o.loaded?.[k as keyof BugForm]));
+  const f: BugForm = prev ? { ...bugForm(prev), ...edited } : o.form;
   const wsId = await ws(ctx, o.fileId);
   const { priority, due } = priorityCols(ctx, f, prev, o.canPriority);
 

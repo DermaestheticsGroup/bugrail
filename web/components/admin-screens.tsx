@@ -176,7 +176,7 @@ export function Users() {
         <Modal title={form.id ? 'Edit user' : 'Tambah user'} onClose={() => setForm(null)}>
           <form className="bl-form" aria-label="User form" onSubmit={(e) => void submit(e)}>
             {alert}
-            <label>Email *<input aria-label="Email" type="email" required value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} /></label>
+            <label>Email *<input aria-label="Email" type="email" required disabled={!!form.id} value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} /></label>
             <label>Nama<input aria-label="Nama" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></label>
             <label>Role<select aria-label="Role" value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })}>
               <option value="admin">Admin</option>{cfg.roles.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}

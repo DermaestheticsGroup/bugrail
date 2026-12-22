@@ -3,7 +3,7 @@ import { connect } from '@tursodatabase/database';
 import { applyMigrations } from '../db/migrate';
 import { createClock } from '../lib/hlc';
 import { createFile, createTestcase, upsertRow, type Ctx } from '../lib/client/repo';
-import { BugFormError, addComment, bugTimeline, changeStatus, deleteBugs, emptyBugForm, saveBug, type BugForm } from '../lib/client/bugs';
+import { BugFormError, addComment, bugForm, bugTimeline, changeStatus, deleteBugs, emptyBugForm, saveBug, type BugForm } from '../lib/client/bugs';
 import { QA_BLOCK_MESSAGE, boardColumns, bugSortColumn, defaultBugUi, dueInput, filterBugs, inferPlatform, readExtra, reopenCount, similarBugs, statusMaster, statusName, statusRule, tcPrefill } from '../lib/client/bug-model';
 import { DEFAULT_STATUS_MASTER } from '../lib/domain/status';
 import { localWrite, pullAll, pushOutbox, type Transport } from '../lib/sync/client';
@@ -190,6 +190,33 @@ describe('closing a bug passes its linked test case, however the outbox is cut',
     await Promise.all(pushes);
     await pushAll();
     expect(await tcNow()).toEqual(['Passed', 'http://e/proof']);
+  });
+});
+
+describe('a bug that changes while its form is open', () => {
+  let id: string, loaded: BugForm;
+  const save = (over: Partial<BugForm>, limited: boolean) =>
+    saveBug(ctx, { fileId: fid, bugId: id, form: { ...loaded, ...over }, loaded, limited, isQA: false, canClose: true, canPriority: true, firstStatus: 'OPEN' });
+  const events = async (kind: string) => (await bugTimeline(ctx, id)).filter((e) => e.kind === kind).map((e) => e.to_status ?? e.assignee);
+  beforeEach(async () => {
+    id = String((await create({ priority: 'Low', due_date: '2026-03-01T10:00' })).id);
+    loaded = bugForm(await row(id));
+    await changeStatus(ctx, [id], 'CLOSED', { note: 'ok', attachment: 'http://e/1' }, dev);
+    await upsertRow(ctx, 'bugs', id, { priority: 'Urgent', assignee: 'bob@bugrail.test', extra: JSON.stringify({ dueDate: '2026-02-02T08:00', dueDateBy: 'pm@x.test' }) });
+  });
+  test.each([false, true])('keeps the new status, priority, due date and assignee when the form did not touch them (limited: %p)', async (limited) => {
+    const clock = (await row(id)).status_hlc;
+    await save({ title: 'Only the title changed' }, limited);
+    const b = await row(id);
+    expect([b.title, b.status_code, b.status_hlc, b.priority, b.assignee]).toEqual([limited ? 'Login fails badly' : 'Only the title changed', 'CLOSED', clock, 'Urgent', 'bob@bugrail.test']);
+    expect(readExtra(b)).toMatchObject({ dueDate: '2026-02-02T08:00', dueDateBy: 'pm@x.test' });
+    expect([await events('status'), await events('assignment')]).toEqual([['CLOSED'], []]);
+  });
+  test.each([false, true])('still applies the ones the form did change (limited: %p)', async (limited) => {
+    await save({ priority: 'High', due_date: '2026-04-01T09:00' }, limited);
+    const b = await row(id);
+    expect([b.status_code, b.priority, readExtra(b).dueDate, readExtra(b).dueDateBy]).toEqual(['CLOSED', 'High', '2026-04-01T09:00', 'alice@bugrail.test']);
+    await expect(save({ status_code: 'IN_PROGRESS' }, limited)).rejects.toThrow('Keterangan wajib diisi');
   });
 });
 
