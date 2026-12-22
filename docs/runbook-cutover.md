@@ -27,13 +27,14 @@ Read-only on the server. Everything lands in `data/`, which is gitignored and ho
 
 1. Announce the write freeze.
 2. Stop the old service: `sudo systemctl stop bugrail`.
-3. `mongodump` (keep it: it is the rollback source). Export `kv_store` as JSON.
+3. `mongodump` (keep it: it is the rollback source). Export `kv_store` as JSON (`kv.json`) and `notif_seen` as one JSON document per line (`notif_seen.ndjson`).
 4. Disable the old auto-deploy first, so a push to `main` cannot restart the new unit against an unbuilt `.next`: `gh workflow disable deploy.yml` (or Actions > Deploy BugRail > Disable workflow). Confirm no deploy run is in progress (`gh run list --workflow deploy.yml --limit 3`).
 5. Replace the unit: `sudo cp deploy/bugrail.service /etc/systemd/system/ && sudo systemctl daemon-reload`. Create the data directory the migration needs (the service creates it only when it starts): `sudo install -d -o itdev1 -m 750 /var/lib/bugrail`.
 6. Update the checkout and build as `itdev1`: `cd /opt/qa-monitor && git fetch origin main && git reset --hard origin/main && cd web && bun install --frozen-lockfile && bun run build`.
-7. (Add `--notif-seen notif_seen.ndjson` to keep each user's bell position; afterwards run `scripts/verify-migration.ts`.) Migrate into an empty DB (read the printed report: counts, duplicate codes, files moved to Internal, users hashed):
-   `cd /opt/qa-monitor/web && bun scripts/migrate-kv-to-turso.ts --from-json /path/kv.json --db /var/lib/bugrail/server.db --dry-run`
-   then again without `--dry-run`. It refuses a non-empty target.
+7. Migrate into an empty DB (read the printed report: counts, renumbered records, files moved to Internal, users hashed):
+   `cd /opt/qa-monitor/web && bun scripts/migrate-kv-to-turso.ts --from-json /path/kv.json --notif-seen /path/notif_seen.ndjson --db /var/lib/bugrail/server.db --dry-run`
+   then again without `--dry-run`. It refuses a non-empty target. `--notif-seen` keeps each user's bell position.
+   Before starting the app, check the result: `bun scripts/verify-migration.ts --from-json /path/kv.json --db /var/lib/bugrail/server.db` must exit 0.
 8. `sudo systemctl enable --now bugrail && sudo systemctl enable --now bugrail-backup.timer`.
 9. Smoke test: 2 browsers, 1 device that goes offline mid-session and syncs after, 1 vendor account that sees only its own workspace. Log in as a migrated user with the old password.
 10. Run one backup by hand: `sudo systemctl start bugrail-backup.service`, then `journalctl -u bugrail-backup -n 5`. The line shows the file and row counts.

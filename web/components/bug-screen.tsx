@@ -495,4 +495,3 @@ function BugDetail({ ws, fileId, bugId }: { ws: string; fileId: string; bugId: s
   );
 }
 const Prop = ({ l, v }: { l: string; v: React.ReactNode }) => <><dt>{l}</dt><dd data-field={l}>{v || '-'}</dd></>;
-
