@@ -1,26 +1,28 @@
 /* A bug moved to Resolved or Closed passes its linked test case, once no other bug on that test case is still open.
    The attachment given with the move is the proof of the fix: it becomes the test case's evidence (a Closed attachment
-   replaces it even when the case already passed). Decided on the server because whoever moves the bug often may not edit
-   test cases, and because two devices closing two bugs of one case must agree on who was last. */
+   replaces it even when the case already passed). Without an attachment the test case stays exactly as it is: its old
+   evidence usually shows the failure. Decided on the server because whoever moves the bug often may not edit test cases,
+   and because two devices closing two bugs of one case must agree on who was last. */
 import type { Row, Tx } from '../db-types';
 import { wibToday } from '../domain/metrics';
 
 const text = (v: unknown) => (typeof v === 'string' ? v : '');
 
-// `event` is a bug_events status row that was just stored. Returns the new last server_seq.
-export async function passLinkedTestCase(tx: Tx, event: Row, author: { email: string; role: string }, seq: number, now = Date.now()): Promise<number> {
+// `event` is a bug_events status row that was just stored, for a bug the same push moved. `visible` is the author's file
+// visibility, as for direct test case writes. Returns the new last server_seq.
+export async function passLinkedTestCase(tx: Tx, event: Row, author: { email: string; role: string }, visible: (fileId: unknown) => Promise<boolean>, seq: number, now = Date.now()): Promise<number> {
   if (event.kind !== 'status' || (event.to_status !== 'RESOLVED' && event.to_status !== 'CLOSED')) return seq;
+  const proof = text(event.attachment).trim();
+  if (!proof) return seq;
   const bug = await tx.get('SELECT id, code, test_case_id, status_code FROM bugs WHERE id = ? AND deleted_at IS NULL', event.bug_id);
   if (!bug?.test_case_id || bug.status_code !== event.to_status) return seq; // the move lost to a newer one
   const tc = await tx.get('SELECT t.*, f.workspace_id AS ws FROM testcases t JOIN files f ON f.id = t.file_id WHERE t.id = ? AND t.deleted_at IS NULL', bug.test_case_id);
-  if (!tc) return seq;
+  if (!tc || !(await visible(tc.file_id))) return seq;
 
   const open = await tx.get("SELECT 1 AS x FROM bugs WHERE test_case_id = ? AND deleted_at IS NULL AND COALESCE(status_code, '') NOT IN ('RESOLVED', 'CLOSED', 'REJECTED') LIMIT 1", tc.id);
-  const proof = text(event.attachment).trim();
   const old = text(tc.evidence);
-  // "Passed" needs evidence here as everywhere else: with neither an attachment nor old evidence the case stays as it is.
-  const passes = tc.status !== 'Passed' && !open && !!(proof || old.trim());
-  const evidence = proof && (passes || event.to_status === 'CLOSED') ? proof : old;
+  const passes = tc.status !== 'Passed' && !open;
+  const evidence = passes || event.to_status === 'CLOSED' ? proof : old;
   if (!passes && evidence === old) return seq;
 
   const at = new Date(now).toISOString();

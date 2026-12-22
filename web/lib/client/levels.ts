@@ -4,6 +4,8 @@ import { DEFAULT_LEVELS, LEVEL_LABEL, levelId, levelList, resolveLevel, type Lev
 import { AdminError, statusCode } from './admin-model';
 import { logActivity, softDelete, upsertRow, type Ctx } from './repo';
 
+export const canRenameLevels = (role: string | undefined): boolean => role === 'admin';
+
 export interface LevelForm { name: string; order: number; days: number; hours: number }
 export type LevelErrors = { name?: string; sla?: string };
 
@@ -40,6 +42,7 @@ export async function saveLevel(ctx: Ctx, kind: LevelKind, f: LevelForm, code?: 
   const old = code ? list.find((l) => l.code === code) : undefined;
   if (code && !old) throw new AdminError('Level ini sudah tidak ada.');
   const name = f.name.trim();
+  if (old && old.name !== name && !canRenameLevels(ctx.role)) throw new AdminError(`Hanya admin yang bisa mengganti nama ${LEVEL_LABEL[kind]}.`);
   const used = old && old.name !== name ? await bugsAt(ctx, kind, list, old) : [];
   await upsertRow(ctx, 'bug_levels', levelId(kind, code ?? statusCode(name, list.map((l) => l.code))), {
     kind, name, sla_hours: kind === 'priority' ? f.days * 24 + f.hours : 0, sort_order: Number(f.order) || 1, deleted_at: null,
@@ -50,6 +53,7 @@ export async function saveLevel(ctx: Ctx, kind: LevelKind, f: LevelForm, code?: 
 }
 
 export async function deleteLevel(ctx: Ctx, kind: LevelKind, code: string): Promise<void> {
+  if (!canRenameLevels(ctx.role)) throw new AdminError(`Hanya admin yang bisa menghapus ${LEVEL_LABEL[kind]}.`);
   const list = await ensureLevels(ctx, kind);
   const l = list.find((x) => x.code === code);
   if (!l) return;

@@ -74,6 +74,77 @@ describe('server rules', () => {
     expect((await dev.get("SELECT status FROM testcases WHERE id = 't1'")).status).toBe('Passed');
   });
 
+  type U = (typeof USERS)[keyof typeof USERS];
+  const roleCan = (perms: Record<string, boolean>) => db.run("INSERT INTO secrets (key, value) VALUES ('role_permissions', ?)", JSON.stringify({ qa_internal: perms }));
+  const tcState = async (id: string) => { const r = await db.get('SELECT status, evidence, hlc FROM testcases WHERE id = ?', id); return [r.status, r.evidence, r.hlc]; };
+  const bugStatus = async (id: string) => (await db.get('SELECT status_code FROM bugs WHERE id = ?', id)).status_code;
+  const autoRows = async () => Number((await db.get('SELECT (SELECT count(*) FROM tc_events) + (SELECT count(*) FROM activity_log) AS n')).n);
+  const failedCase = (id: string, file: string): { tbl: string; row: Row } => ({ tbl: 'testcases', row: { id, file_id: file, module: 'Pay', scenario: 's', status: 'Failed', evidence: 'http://failure', status_hlc: h(1), hlc: h(1) } });
+  const moveTo = (u: U, id: string, tc: string, to: string, link: string) =>
+    send(u, { tbl: 'bugs', row: bug(id, { test_case_id: tc, status_code: to, status_hlc: h(5), hlc: h(5) }) }, { tbl: 'bug_events', row: status(`e-${id}`, id, to, u.email, link) });
+
+  test('a bug resolved without an attachment leaves a Failed test case and its old evidence alone', async () => {
+    await send(USERS.admin, failedCase('t2', 'fa'), { tbl: 'bugs', row: bug('b3', { test_case_id: 't2' }) });
+    const before = await tcState('t2');
+    expect((await moveTo(USERS.alice, 'b3', 't2', 'RESOLVED', '')).rejected).toEqual([]);
+    expect(await bugStatus('b3')).toBe('RESOLVED');
+    expect(await tcState('t2')).toEqual(before);
+    expect(await autoRows()).toBe(0);
+  });
+
+  test('closing a bug linked to a test case the author cannot see closes only the bug; a share makes it visible', async () => {
+    await send(USERS.admin, { tbl: 'files', row: { id: 'fb', name: 'fb', workspace_id: 'ws-b', hlc: h(1) } }, failedCase('foreign', 'fb'),
+      { tbl: 'bugs', row: bug('b3') }, { tbl: 'bugs', row: bug('b4') });
+    const before = await tcState('foreign');
+    expect((await moveTo(USERS.alice, 'b3', 'foreign', 'CLOSED', 'http://proof')).rejected).toEqual([]);
+    expect(await bugStatus('b3')).toBe('CLOSED');
+    expect(await tcState('foreign')).toEqual(before);
+    expect(await autoRows()).toBe(0);
+    await send(USERS.admin, { tbl: 'file_shares', row: { id: 'fb:ws-a', file_id: 'fb', workspace_id: 'ws-a', hlc: h(2) } });
+    await moveTo(USERS.alice, 'b4', 'foreign', 'CLOSED', 'http://proof');
+    expect((await tcState('foreign')).slice(0, 2)).toEqual(['Passed', 'http://proof']);
+  });
+
+  test('a status event for a bug that was already closed does not touch the test case', async () => {
+    await send(USERS.admin, failedCase('t2', 'fa'), { tbl: 'bugs', row: bug('b3', { test_case_id: 't2' }) });
+    await moveTo(USERS.alice, 'b3', 't2', 'CLOSED', 'http://proof');
+    const before = await tcState('t2'), rows = await autoRows();
+    expect(before.slice(0, 2)).toEqual(['Passed', 'http://proof']);
+    const closed = (await db.get("SELECT * FROM bugs WHERE id = 'b3'")) as Row;
+    const r = await send(USERS.alice, { tbl: 'bug_events', row: status('fake', 'b3', 'CLOSED', USERS.alice.email, 'http://fake') },
+      { tbl: 'bugs', row: { ...closed, title: 'renamed', hlc: h(7) } });
+    expect(r.rejected).toEqual([]);
+    expect(await tcState('t2')).toEqual(before);
+    expect(await autoRows()).toBe(rows);
+  });
+
+  test('closing passes the linked test case for someone without testcase_update', async () => {
+    await roleCan({ bugreport_read: true, bugreport_update: true, bugreport_statusQA: true, bugreport_close: true });
+    await moveTo(USERS.alice, 'b1', 't1', 'CLOSED', 'http://one');
+    await moveTo(USERS.alice, 'b2', 't1', 'CLOSED', 'http://two');
+    expect((await tcState('t1')).slice(0, 2)).toEqual(['Passed', 'http://two']);
+  });
+
+  test('with `master` but not admin: a level can be added and its order and SLA changed, not renamed or deleted', async () => {
+    const lv = (id: string, name: string, at: number, over: Row = {}): Row => ({ id, kind: id.split(':')[0], name, sla_hours: 72, sort_order: 2, hlc: h(at), ...over });
+    const one = async (u: U, row: Row) => (await send(u, { tbl: 'bug_levels', row })).rejected.map((x) => x.reason);
+    const no = ['only admin can rename or delete a level'];
+    expect(await one(USERS.alice, lv('priority:HIGH', 'High', 1))).toEqual(['not allowed: master']);
+    await roleCan({ master: true });
+    expect(await one(USERS.alice, lv('priority:HIGH', 'Tinggi', 1))).toEqual(no); // never saved, so High is a default
+    expect(await one(USERS.alice, lv('priority:HIGH', 'High', 2))).toEqual([]);
+    expect(await one(USERS.alice, lv('priority:P5', 'P5', 2))).toEqual([]);
+    expect(await one(USERS.alice, lv('priority:HIGH', 'High', 3, { sla_hours: 10, sort_order: 7 }))).toEqual([]);
+    expect(await one(USERS.alice, lv('priority:HIGH', 'Tinggi', 4))).toEqual(no);
+    expect(await one(USERS.alice, lv('priority:HIGH', 'High', 4, { kind: 'severity' }))).toEqual(no);
+    expect(await one(USERS.alice, lv('priority:HIGH', 'High', 4, { deleted_at: '2026-01-01' }))).toEqual(no);
+    const r = await db.get("SELECT kind, name, sla_hours, sort_order, deleted_at FROM bug_levels WHERE id = 'priority:HIGH'");
+    expect([r.kind, r.name, r.sla_hours, r.sort_order, r.deleted_at]).toEqual(['priority', 'High', 10, 7, null]);
+    expect(await one(USERS.admin, lv('priority:HIGH', 'Tinggi', 5))).toEqual([]);
+    expect(await one(USERS.admin, lv('priority:HIGH', 'Tinggi', 6, { deleted_at: '2026-01-01' }))).toEqual([]);
+    expect(await one(USERS.alice, lv('priority:HIGH', 'High', 7))).toEqual([]); // a deleted level can be added again
+  });
+
   test('review off in a workspace: a decision is refused there', async () => {
     const run: Row = { id: 'r1', testcase_id: 't1', kind: 'run', at: '2026-01-01T00:00:00.000Z', email: USERS.alice.email, status: 'Passed', evidence: 'http://x' };
     const decide = (id: string): Row => ({ id, testcase_id: 't1', kind: 'review', at: '2026-01-02T00:00:00.000Z', email: USERS.alice.email, decision: 'approved', evidence: 'http://x' });
@@ -92,6 +163,19 @@ describe('server rules', () => {
     expect(new Set(all).size).toBe(3);
     expect(await code('x1')).toBe('BUG-0001');
     expect(await code('b2')).toBe('BUG-0002'); // was free there, so it stays
+  });
+
+  test('a device that sees a renumbered file only through a share gets the new numbers', async () => {
+    await send(USERS.admin, { tbl: 'files', row: { id: 'fb', name: 'fb', workspace_id: 'ws-b', hlc: h(1) } }, { tbl: 'bugs', row: bug('x1', { file_id: 'fb' }) },
+      { tbl: 'file_shares', row: { id: 'fa:ws-v', file_id: 'fa', workspace_id: 'ws-v', hlc: h(1) } });
+    const me = USERS.vendor, dev = await mem('local');
+    const sync = () => pullAll(dev, { push: (r) => push(db, me, r), pull: (s, a, v) => pull(db, me, s, a, v) });
+    const code = async () => String((await dev.get("SELECT code FROM bugs WHERE id = 'b1'")).code);
+    await sync();
+    expect(await code()).toBe('BUG-0001');
+    await send(USERS.admin, { tbl: 'files', row: { id: 'fa', name: 'fa', workspace_id: 'ws-b', hlc: h(9) } });
+    await sync();
+    expect(await code()).toBe('BUG-0003'); // 1 is taken in ws-b, 2 is b2's
   });
 
   test('roles: add, rename, refuse duplicates and used ones, delete', async () => {
@@ -144,6 +228,17 @@ describe('levels and due dates', () => {
     await expect(deleteLevel(ctx, 'priority', high.code)).rejects.toThrow('masih dipakai 1 bug');
     await expect(saveLevel(ctx, 'priority', { name: 'low', order: 9, days: 1, hours: 0 })).rejects.toThrow('sudah dipakai');
     await expect(saveLevel(ctx, 'priority', { name: 'Zero', order: 9, days: 0, hours: 0 })).rejects.toThrow('minimal 1 jam');
+  });
+  test('without the admin role a level can be added and its SLA changed, not renamed or deleted', async () => {
+    const pm = { ...ctx, role: 'pm_ba' };
+    const levels = async () => levelList('priority', await db.all("SELECT * FROM bug_levels WHERE kind = 'priority'"));
+    await saveLevel(pm, 'priority', { name: 'Nanti', order: 5, days: 30, hours: 0 });
+    await saveLevel(pm, 'priority', { name: 'High', order: 2, days: 1, hours: 0 }, 'HIGH');
+    await expect(saveLevel(pm, 'priority', { name: 'Tinggi', order: 2, days: 1, hours: 0 }, 'HIGH')).rejects.toThrow('Hanya admin');
+    await expect(deleteLevel(pm, 'priority', 'HIGH')).rejects.toThrow('Hanya admin');
+    expect((await levels()).map((l) => [l.name, l.slaHours])).toEqual([['Urgent', 24], ['High', 24], ['Medium', 168], ['Low', 336], ['Nanti', 720]]);
+    await deleteLevel(ctx, 'priority', 'HIGH');
+    expect((await levels()).some((l) => l.name === 'High')).toBe(false);
   });
   test('a bulk priority change fills an empty due date and keeps one that was set', async () => {
     await addBug('b1'); await addBug('b2', { extra: '{"dueDate":"2026-09-09T09:00"}' });
@@ -243,7 +338,7 @@ describe('bug import', () => {
     expect(ws.A2.v).toBe('Bukti 1\nhttps://drive.test/x');
   });
   test('export names carry workspace, file, kind and the WIB day', () => {
-    expect(exportFileName('Esteh/POS', '', 'BugReport', 'xlsx', Date.parse('2026-03-05T18:00:00Z'))).toBe('Esteh-POS_Semua File_BugReport_2026-03-06.xlsx');
+    expect(exportFileName('Toko/POS', '', 'BugReport', 'xlsx', Date.parse('2026-03-05T18:00:00Z'))).toBe('Toko-POS_Semua File_BugReport_2026-03-06.xlsx');
   });
 });
 

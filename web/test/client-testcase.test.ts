@@ -1,10 +1,9 @@
-import { beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, setSystemTime, test } from 'bun:test';
 import { connect } from '@tursodatabase/database';
 import { applyMigrations } from '../db/migrate';
 import { createClock } from '../lib/hlc';
 import { createBug, createFile, createTestcase, type Ctx } from '../lib/client/repo';
 import { bulkTestcaseDelete, bulkTestcaseStatus, countInFile, deleteFileCascade, duplicateTestcase, executeTestcase, fileShares, renameFile, saveTestcase, setFileShares } from '../lib/client/files-testcase';
-import { wibToday } from '../lib/domain/metrics';
 import { defaultTcUi, effectiveSelection, filterTestcases, paginate, sortColumn, uniqueValues } from '../lib/client/testcase-model';
 import { pullAll, pushOutbox, type Transport } from '../lib/sync/client';
 import { pull, push } from '../lib/sync/server';
@@ -16,6 +15,7 @@ const t = (u: keyof typeof USERS): Transport => ({ push: (r) => push(server, USE
 const sync = async (u: keyof typeof USERS = 'alice') => { await pushOutbox(local, t(u)); await pullAll(local, t(u)); };
 const make = async () => { const d = (await connect(':memory:')) as unknown as Db; await applyMigrations(d, 'local'); return d; };
 
+afterEach(() => { setSystemTime(); });
 beforeEach(async () => {
   server = (await connect(':memory:')) as unknown as Db;
   await applyMigrations(server, 'server');
@@ -106,9 +106,10 @@ describe('test cases', () => {
   test('execute records the result, stamps today, advances the status clock, logs only a real status change', async () => {
     const r = await saveTestcase(ctx, fid, { module: 'M', scenario: 's' });
     const before = await local.get('SELECT status_hlc FROM testcases WHERE id = ?', r.id);
+    setSystemTime(new Date('2026-03-05T18:00:00Z')); // 01:00 WIB on the 6th
     await executeTestcase(ctx, String(r.id), { status: 'Failed', actual_result: ' boom ', evidence: ' http://x ' });
     const row = await local.get('SELECT * FROM testcases WHERE id = ?', r.id);
-    expect([row.status, row.actual_result, row.evidence, row.execution_date]).toEqual(['Failed', 'boom', 'http://x', wibToday()]);
+    expect([row.status, row.actual_result, row.evidence, row.execution_date]).toEqual(['Failed', 'boom', 'http://x', '2026-03-06']);
     expect(String(row.status_hlc) > String(before.status_hlc)).toBe(true);
     await executeTestcase(ctx, String(r.id), { status: 'Failed', actual_result: 'again', evidence: 'http://y' });
     expect((await local.all("SELECT label FROM activity_log WHERE label LIKE '%(Run)%'")).length).toBe(2);

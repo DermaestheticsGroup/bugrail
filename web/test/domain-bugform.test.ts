@@ -1,6 +1,6 @@
 import { test } from 'bun:test';
 import assert from 'node:assert';
-import { BUG_FORM, BUG_TITLE_MAX } from '../lib/domain/forms';
+import { BUG_FORM } from '../lib/domain/forms';
 import { DEFAULT_LEVELS, levelName } from '../lib/domain/levels';
 
 
@@ -16,7 +16,8 @@ test('bug form rules, similar bugs, priority normalisation', () => {
   assert.strictEqual(keys(BUG_FORM.errors({}, false)), 'actualResult,title', 'edit keeps the old minimum');
 
   assert.ok(BUG_FORM.errors({ ...valid, title: 'abcd' }).title, 'title < 5');
-  assert.ok(BUG_FORM.errors({ ...valid, title: 'x'.repeat(BUG_TITLE_MAX + 1) }).title, 'title too long');
+  assert.ok(BUG_FORM.errors({ ...valid, title: 'x'.repeat(226) }).title, 'title > 225');
+  assert.ok(!BUG_FORM.errors({ ...valid, title: 'x'.repeat(225) }).title, 'title of 225 is allowed');
   assert.ok(!BUG_FORM.errors({ ...valid, title: '  abcde  ' }).title, 'title is trimmed');
   assert.ok(BUG_FORM.errors({ ...valid, steps: 'short' }).steps, 'steps < 10');
   assert.ok(BUG_FORM.errors({ ...valid, description: 'x'.repeat(2001) }).description, 'notes > 2000');

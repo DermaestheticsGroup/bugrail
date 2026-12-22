@@ -18,10 +18,10 @@ The legacy app (`qa-app/` on MongoDB) kept changing after `web/` was planned: ap
 - **Migration.** The existing `migrate-kv-to-turso.ts` is extended instead of written again. `verify-migration.ts` exports the result back and compares every field.
 - **Duplicate codes.** The legacy app gave the same number to several records. The first keeps it, the others get a new one, listed in the report. Moving a file to another workspace does the same.
 - **Approval** is stored as insert-only `tc_events` (`run`, `review`), so two offline reviewers cannot erase each other. "Waiting" means Passed without a decision on the latest run.
-- **Levels** are a synced table, `bug_levels`. The due date is report time + the priority's SLA, in WIB.
+- **Levels** are a synced table, `bug_levels`. Only the admin role may rename or delete one, checked in the client and on the server. Others with `master` may add a level and change its order or SLA. The due date is report time + the priority's SLA, in WIB.
 - **Priority and due date** belong to whoever holds `bugreport_priority`. The server keeps the stored values when someone else sends a row, instead of refusing it: devices send whole rows, and a refusal would block an unrelated edit made offline.
 - **Closing** needs `bugreport_close`, checked on the server. Required notes and evidence are checked in the client only.
-- **Linked test case.** When its last open bug is Resolved or Closed, the server marks it Passed with that evidence. It runs on the server because the person closing a bug often may not edit test cases, and because two devices must agree on which bug was last.
+- **Linked test case.** When its last open bug is Resolved or Closed, the server marks it Passed with the attachment given on that move. It acts only when the same push moved the bug and the person can see the test case's file; `testcase_update` is not needed. It runs on the server because the person closing a bug often may not edit test cases, and because two devices must agree on which bug was last.
 - **Does not apply** (checked against legacy commit `e57cf02`):
   - *"Entry" draft bugs.* Switched off in the legacy app: `qa-app/js/bugreport.js:33` sets `AUTO_DRAFT: false`, and `draftFromTestCases`, the only code that creates a draft, returns at once because of it. The real dump has no draft among 442 bugs, and none in their history. The remaining draft code only handles drafts that already exist. Making a bug from a Failed test case by hand, which the legacy app uses instead, is ported.
   - *"Server down" popup.* It blocks the legacy app because that app must not run on browser data. `web/` is built to: edits are kept on the device and sent later, and the header shows the connection and sync state.
@@ -32,7 +32,8 @@ The legacy app (`qa-app/` on MongoDB) kept changing after `web/` was planned: ap
 |---|---|---|
 | Vendor role | default permissions do not include QA status moves | as in the legacy defaults |
 | Saved role permissions | a saved role replaces the default one whole | an unticked box must stay unticked |
-| Linked auto-pass | needs evidence; without any, the test case stays as it is | Passed needs evidence everywhere else |
+| Linked auto-pass | needs an attachment on the status change; without one the test case stays exactly as it is, even if it has old evidence | old evidence of a Failed case shows the failure, not the fix |
+| Level rename and delete | admin role only | bugs store the level's name, and only an admin has every bug that uses it |
 | Go-live gate | keyed on the severity's code, not its name | renaming a level must not change the verdict |
 | Go-Live report | offers "all rounds" as well as one file | the legacy page forced a file choice |
 | Bug import: status | a non-admin's bugs start at the first status | an import must not skip the status rules |

@@ -1,7 +1,7 @@
 'use client';
 // Master > Severity & Priority. A synced table, so it works offline; renaming a level renames it on the bugs that use it.
 import { useState } from 'react';
-import { deleteLevel, saveLevel, type LevelErrors, type LevelForm } from '@/lib/client/levels';
+import { canRenameLevels, deleteLevel, saveLevel, type LevelErrors, type LevelForm } from '@/lib/client/levels';
 import { LEVEL_LABEL, levelColor, slaLabel, type LevelKind } from '@/lib/domain/levels';
 import { useApp } from './app-provider';
 import { Empty, Modal, StatusBadge, Tabs, confirmDelete, toast } from './ds';
@@ -16,7 +16,7 @@ export default function MasterLevel() {
   const [form, setForm] = useState<(LevelForm & { code?: string }) | null>(null);
   const [fields, setFields] = useState<LevelErrors>({});
   if (!c.can('master')) return <Empty testid="no-access">Anda tidak punya akses ke halaman ini.</Empty>;
-  const list = levels[kind], prio = kind === 'priority';
+  const list = levels[kind], prio = kind === 'priority', canRename = canRenameLevels(c.role);
   const edit = (x: LevelForm & { code?: string }) => { setFields({}); setForm(x); };
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -45,7 +45,7 @@ export default function MasterLevel() {
             <td>{l.order}</td><td><StatusBadge color={levelColor(list, l.name)}>{l.name}</StatusBadge></td>{prio ? <td>{slaLabel(l.slaHours)}</td> : null}
             <td><div className="bl-row-actions">
               <button type="button" onClick={() => edit({ code: l.code, name: l.name, order: l.order, days: Math.floor(l.slaHours / 24), hours: l.slaHours % 24 })}>Edit</button>
-              <button type="button" className="danger" onClick={() => void confirmDelete(`${LEVEL_LABEL[kind]} "${l.name}"`).then((ok) => { if (ok) void run(() => deleteLevel(app.ctx!, kind, l.code), `${LEVEL_LABEL[kind]} dihapus.`); })}>Hapus</button>
+              {canRename ? <button type="button" className="danger" onClick={() => void confirmDelete(`${LEVEL_LABEL[kind]} "${l.name}"`).then((ok) => { if (ok) void run(() => deleteLevel(app.ctx!, kind, l.code), `${LEVEL_LABEL[kind]} dihapus.`); })}>Hapus</button> : null}
             </div></td>
           </tr>
         ))}</tbody>
@@ -54,7 +54,7 @@ export default function MasterLevel() {
       {form ? (
         <Modal title={`${form.code ? 'Edit' : 'Tambah'} ${LEVEL_LABEL[kind]}`} onClose={() => setForm(null)}>
           <form className="bl-form" aria-label="Level form" onSubmit={submit}>
-            <label className="full">Nama *<input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} autoFocus />{fields.name ? <span role="alert">{fields.name}</span> : null}</label>
+            <label className="full">Nama *<input value={form.name} disabled={!!form.code && !canRename} onChange={(e) => setForm({ ...form, name: e.target.value })} autoFocus />{form.code && !canRename ? <small>Hanya admin yang bisa mengganti nama.</small> : null}{fields.name ? <span role="alert">{fields.name}</span> : null}</label>
             <label>Urutan<input type="number" min={1} value={form.order} onChange={(e) => setForm({ ...form, order: Number(e.target.value) })} /></label>
             {prio ? <>
               <label>SLA, hari<input type="number" min={0} value={form.days} onChange={(e) => setForm({ ...form, days: Number(e.target.value) })} /></label>

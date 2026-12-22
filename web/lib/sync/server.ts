@@ -5,6 +5,7 @@ import type { Db, Row, Tx } from '../db-types';
 import type { User } from './users';
 import { can, normalizeEmail, type RolePermissions } from '../domain/auth';
 import { deriveReview, reviewError, type TcEvent } from '../domain/review';
+import { DEFAULT_LEVELS, LEVEL_KINDS, levelId } from '../domain/levels';
 import { dedupeCodes, moduleAbbrev } from '../domain/ids';
 import { passLinkedTestCase } from './linked';
 import { statusTransitionRule } from '../domain/status';
@@ -193,8 +194,13 @@ async function denyReason(tx: Tx, u: User, perms: RolePermissions | null, tbl: S
       if (existing && existing.file_id !== row.file_id) return 'scope item cannot move files';
       return (await fileVisible(tx, u, row.file_id)) ? null : 'file not visible';
     }
-    case 'bug_status_master':
-    case 'bug_levels': return ok('master') ? null : 'not allowed: master';
+    case 'bug_status_master': return ok('master') ? null : 'not allowed: master';
+    case 'bug_levels': {
+      if (!ok('master')) return 'not allowed: master';
+      const level = (await tx.get('SELECT kind, name, deleted_at FROM bug_levels WHERE id = ?', row.id)) ?? defaultLevel(row.id);
+      if (level && !level.deleted_at && (row.deleted_at || row.name !== level.name || row.kind !== level.kind)) return 'only admin can rename or delete a level';
+      return null;
+    }
     case 'custom_field_defs': return ok('settings') ? null : 'not allowed: settings';
     case 'activity_log':
       if (row.actor_email !== u.email) return 'actor is not you';
@@ -202,6 +208,9 @@ async function denyReason(tx: Tx, u: User, perms: RolePermissions | null, tbl: S
     default: return 'not allowed';
   }
 }
+
+const defaultLevel = (id: string): Row | undefined =>
+  LEVEL_KINDS.flatMap((kind) => DEFAULT_LEVELS[kind].map((l) => ({ id: levelId(kind, l.code), kind, name: l.name }))).find((l) => l.id === id);
 
 const extraOf = (r: Row | null | undefined): Row => {
   try { const x = JSON.parse(String(r?.extra || '{}')); return x && typeof x === 'object' && !Array.isArray(x) ? x : {}; } catch { return {}; }
@@ -237,6 +246,7 @@ export async function push(db: Db, user: User, input: unknown[], touched?: Set<s
     const moved = new Set<string>(); // workspaces whose visibility changed
     const movedFiles: string[] = [];
     const statusEvents: Row[] = [];
+    const movedBugs = new Set<string>(); // bugs whose status this push changed
     const perms = await loadPerms(tx);
     for (const item of overflow as { row?: Row }[]) result.rejected.push({ id: String(item?.row?.id ?? ''), reason: 'too many rows' });
 
@@ -256,18 +266,19 @@ export async function push(db: Db, user: User, input: unknown[], touched?: Set<s
       if (tbl === 'tc_events') row.server_at = new Date().toISOString(); // one clock for metrics, whatever the device says
       row.server_seq = seq + 1;
       const before = tbl === 'files' ? await tx.get('SELECT workspace_id FROM files WHERE id = ?', row.id)
-        : tbl === 'bugs' ? await tx.get('SELECT f.workspace_id FROM bugs b JOIN files f ON f.id = b.file_id WHERE b.id = ?', row.id) : null;
+        : tbl === 'bugs' ? await tx.get('SELECT f.workspace_id, b.status_code FROM bugs b JOIN files f ON f.id = b.file_id WHERE b.id = ?', row.id) : null;
       const r = await tx.run(mergeSql(TABLES[tbl]), ...mergeArgs(TABLES[tbl], row));
       if (r.changes > 0) {
         seq += 1;
         if (before) {
           const after = tbl === 'files' ? await tx.get('SELECT workspace_id FROM files WHERE id = ?', row.id)
-            : await tx.get('SELECT f.workspace_id FROM bugs b JOIN files f ON f.id = b.file_id WHERE b.id = ?', row.id);
+            : await tx.get('SELECT f.workspace_id, b.status_code FROM bugs b JOIN files f ON f.id = b.file_id WHERE b.id = ?', row.id);
           if (after && after.workspace_id !== before.workspace_id) {
             moved.add(before.workspace_id).add(after.workspace_id);
             if (tbl === 'files') movedFiles.push(id);
           }
-        }
+          if (tbl === 'bugs' && after?.status_code !== before.status_code) movedBugs.add(id);
+        } else if (tbl === 'bugs') movedBugs.add(id);
         if (tbl === 'file_shares') {
           const sh = await tx.get('SELECT s.workspace_id, f.workspace_id AS owner FROM file_shares s LEFT JOIN files f ON f.id = s.file_id WHERE s.id = ?', row.id);
           for (const w of [sh.workspace_id, sh.owner]) if (w) moved.add(w);
@@ -306,10 +317,13 @@ export async function push(db: Db, user: User, input: unknown[], touched?: Set<s
         seq += 1;
         await tx.run(`UPDATE ${tbl} SET code = ?, server_seq = ? WHERE id = ?`, c.to, seq, c.id);
         renumbered = true;
+        for (const sh of await tx.all(`SELECT s.workspace_id FROM file_shares s JOIN ${tbl} r ON r.file_id = s.file_id WHERE r.id = ? AND s.deleted_at IS NULL`, c.id)) moved.add(sh.workspace_id);
       }
     }
     // After the codes, so the activity entry can name the bug by its number.
-    for (const ev of statusEvents) seq = await passLinkedTestCase(tx, ev, user, seq);
+    for (const ev of statusEvents) {
+      if (movedBugs.has(String(ev.bug_id))) seq = await passLinkedTestCase(tx, ev, user, (fileId) => fileVisible(tx, user, fileId), seq);
+    }
 
     await tx.run("UPDATE sync_meta SET value = ? WHERE key = 'seq'", seq);
     if (touched) {
