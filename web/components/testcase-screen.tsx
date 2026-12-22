@@ -14,6 +14,7 @@ import { userName } from '@/lib/domain/notifications';
 import { COURT_LABEL, RETURN_REASONS, STATE_LABEL, deriveReview, eventTime, type Decision, type ReviewState, type ReviewView, type TcEvent } from '@/lib/domain/review';
 import { stepsHtmlToText, textToStepsHtml } from '@/lib/domain/steps';
 import { useApp } from './app-provider';
+import { Combo, FilterBar, SearchField, Select, TableScroll, tip } from './controls';
 import { Empty, Loading, Modal, Pager, StatusBadge, TcStatus, choose, confirmDelete, confirmSheet, toast, type Tone } from './ds';
 import { TcIo } from './file-io';
 import { FileList, FileTabs } from './file-list';
@@ -103,22 +104,22 @@ function FileView({ ws, fileId }: { ws: string; fileId: string }) {
       <div className="bl-toolbar">
         <TcIo fileId={fileId} fileName={s(file[0]?.name)} workspaceId={s(file[0]?.workspace_id) || null} rows={rows} events={events ?? []} fields={fields} onDone={bump} />
         <span className="push" />
-        {c.can('testcase_update') ? <button type="button" disabled={busy || !app.sync.online || !all.length} title={app.sync.online ? '' : 'Perlu koneksi'} onClick={() => void translate()}>{busy ? 'Menerjemahkan…' : 'Terjemahkan'}</button> : null}
-        {c.can('testcase_create') ? <button type="button" disabled={!app.sync.online} title={app.sync.online ? '' : 'Perlu koneksi'} onClick={() => setForge(true)}>Generate AI</button> : null}
+        {c.can('testcase_update') ? <button type="button" disabled={busy || !app.sync.online || !all.length} {...tip(app.sync.online ? '' : 'Perlu koneksi')} onClick={() => void translate()}>{busy ? 'Menerjemahkan…' : 'Terjemahkan'}</button> : null}
+        {c.can('testcase_create') ? <button type="button" disabled={!app.sync.online} {...tip(app.sync.online ? '' : 'Perlu koneksi')} onClick={() => setForge(true)}>Generate AI</button> : null}
         {c.can('testcase_create') ? <button type="button" className="primary" onClick={() => setMode({ kind: 'form', id: null })}>+ Test Case</button> : null}
       </div>
-      <div role="search">
-        <input type="search" aria-label="Cari test case" placeholder="Cari ID, scenario, hasil…" value={ui.search} onChange={(e) => set({ search: e.target.value })} />
-        <select aria-label="Filter module" value={ui.module} onChange={(e) => set({ module: e.target.value })}><option value="">Semua module</option>{uniqueValues(all, 'module').map((m) => <option key={m}>{m}</option>)}</select>
-        <select aria-label="Filter type" value={ui.typeTest} onChange={(e) => set({ typeTest: e.target.value })}><option value="">Semua type</option>{TC_TYPES.map((m) => <option key={m}>{m}</option>)}</select>
-        <select aria-label="Filter status" value={ui.status} onChange={(e) => set({ status: e.target.value })}><option value="">Semua status</option>{TC_STATUSES.map((m) => <option key={m}>{m}</option>)}</select>
-        {approval ? <select aria-label="Filter approval" value={ui.review} onChange={(e) => set({ review: e.target.value })}><option value="">Semua approval</option>{(Object.keys(STATE_LABEL) as ReviewState[]).map((k) => <option key={k} value={k}>{STATE_LABEL[k]}</option>)}</select> : null}
+      <FilterBar>
+        <SearchField aria-label="Cari test case" placeholder="Cari ID, scenario, hasil…" value={ui.search} onChange={(e) => set({ search: e.target.value })} />
+        <Select aria-label="Filter module" value={ui.module} onChange={(e) => set({ module: e.target.value })}><option value="">Semua module</option>{uniqueValues(all, 'module').map((m) => <option key={m}>{m}</option>)}</Select>
+        <Select aria-label="Filter type" value={ui.typeTest} onChange={(e) => set({ typeTest: e.target.value })}><option value="">Semua type</option>{TC_TYPES.map((m) => <option key={m}>{m}</option>)}</Select>
+        <Select aria-label="Filter status" value={ui.status} onChange={(e) => set({ status: e.target.value })}><option value="">Semua status</option>{TC_STATUSES.map((m) => <option key={m}>{m}</option>)}</Select>
+        {approval ? <Select aria-label="Filter approval" value={ui.review} onChange={(e) => set({ review: e.target.value })}><option value="">Semua approval</option>{(Object.keys(STATE_LABEL) as ReviewState[]).map((k) => <option key={k} value={k}>{STATE_LABEL[k]}</option>)}</Select> : null}
         <button type="button" onClick={() => setUi(defaultTcUi())}>Reset</button>
-      </div>
+      </FilterBar>
       {sel.length > 0 ? (
         <div data-testid="bulk-bar">
           {sel.length} test case dipilih
-          {c.can('testcase_update') ? <select aria-label="Ubah status terpilih" value="" onChange={(e) => { if (e.target.value) void bulkStatus(e.target.value); }}><option value="">Ubah status…</option>{TC_STATUSES.map((m) => <option key={m}>{m}</option>)}</select> : null}
+          {c.can('testcase_update') ? <Select menu aria-label="Ubah status terpilih" value="" onChange={(e) => { if (e.target.value) void bulkStatus(e.target.value); }}><option value="">Ubah status…</option>{TC_STATUSES.map((m) => <option key={m}>{m}</option>)}</Select> : null}
           {canReview ? <button type="button" onClick={() => setMode({ kind: 'review', ids: sel })}>Approval</button> : null}
           {c.can('testcase_delete') ? <button type="button" className="danger" onClick={() => void remove(sel, `${sel.length} test case`)}>Hapus terpilih</button> : null}
           <button type="button" onClick={() => setSelected(new Set())}>Batal pilih</button>
@@ -126,7 +127,7 @@ function FileView({ ws, fileId }: { ws: string; fileId: string }) {
       ) : null}
       {rows.length === 0 ? <Empty testid="tc-empty">{all.length ? 'Data tidak ditemukan. Coba kata kunci atau filter lain.' : 'Belum ada test case di file ini.'}</Empty> : (
         <>
-          <div className="bl-scroll"><table data-testid="tc-table">
+          <TableScroll><table data-testid="tc-table">
             <thead><tr>
               <th><input type="checkbox" aria-label="Pilih halaman ini" checked={ids.length > 0 && ids.every((i) => selected.has(i))} onChange={(e) => setSelected((cur) => { const nx = new Set(cur); ids.forEach((i) => (e.target.checked ? nx.add(i) : nx.delete(i))); return nx; })} /></th>
               {sortTh('id', 'ID')}{sortTh('module', 'Module')}{sortTh('scenario', 'Scenario')}{sortTh('typeTest', 'Type')}{sortTh('status', 'Status')}{approval ? <><th>Approval</th><th>Bola di</th></> : null}{sortTh('executionDate', 'Dijalankan')}<th><span hidden>Aksi</span></th>
@@ -153,7 +154,7 @@ function FileView({ ws, fileId }: { ws: string; fileId: string }) {
                 );
               })}
             </tbody>
-          </table></div>
+          </table></TableScroll>
           <Pager page={pg.page} pages={pg.pages} info={`Menampilkan ${pg.items.length} dari ${rows.length} test case`} onPage={(page) => set({ page })} />
         </>
       )}
@@ -204,10 +205,9 @@ function TcFormView({ row, modules, customFields, onSave, onCancel }: { row: Row
     <Modal title={row ? `Edit test case ${tcCodeOf(row)}` : 'Test case baru'} wide kind="tc-form" onClose={() => void requestClose()}>
       <form ref={ref} className="bl-form" aria-label="Test case form" onSubmit={(e) => { e.preventDefault(); void submit({ ...f, steps: textToStepsHtml(f.steps ?? '') }); }}>
         {alert}
-        <label>Module *<input list="tc-modules" value={f.module} onChange={(e) => setF({ ...f, module: e.target.value })} required /></label>
-        <datalist id="tc-modules">{modules.map((m) => <option key={m} value={m} />)}</datalist>
+        <label>Module *<Combo aria-label="Module" options={modules} value={f.module} onChange={(e) => setF({ ...f, module: e.target.value })} required /></label>
         {text('role_user', 'Role User')}{text('scenario', 'Scenario', false, true)}
-        <label>Type Test<select value={f.type_test} onChange={(e) => setF({ ...f, type_test: e.target.value })}>{TC_TYPES.map((t) => <option key={t}>{t}</option>)}</select></label>
+        <label>Type Test<Select value={f.type_test ?? ''} onChange={(e) => setF({ ...f, type_test: e.target.value })}>{TC_TYPES.map((t) => <option key={t}>{t}</option>)}</Select></label>
         {text('test_case', 'Test Case', true)}{text('preconditions', 'Pre Kondisi', true)}{text('steps', 'Test Step, satu langkah per baris', true)}{text('test_data', 'Test Data', true)}{text('expected_result', 'Expected Result', true)}
         {customFields.map((l) => <label key={l}>{l}<input value={f.custom_fields?.[l] ?? ''} onChange={(e) => setF({ ...f, custom_fields: { ...f.custom_fields, [l]: e.target.value } })} /></label>)}
         <footer><button type="button" onClick={() => void requestClose()}>Batal</button><button type="submit" disabled={busy}>Simpan</button></footer>
@@ -227,7 +227,7 @@ function RunView({ row, onSave, onCancel }: { row: Row; onSave: (r: { status: st
         <Facts row={row} />
         <label className="full">Actual Result<textarea value={r.actual_result} onChange={(e) => setR({ ...r, actual_result: e.target.value })} /></label>
         <label className="full">Evidence{need ? ' *' : ''}<textarea aria-label="Evidence" required={need} placeholder="Link bukti, satu per baris" value={r.evidence} onChange={(e) => setR({ ...r, evidence: e.target.value })} /></label>
-        <label>Status<select value={r.status} onChange={(e) => setR({ ...r, status: e.target.value })}>{TC_STATUSES.map((t) => <option key={t}>{t}</option>)}</select></label>
+        <label>Status<Select value={r.status} onChange={(e) => setR({ ...r, status: e.target.value })}>{TC_STATUSES.map((t) => <option key={t}>{t}</option>)}</Select></label>
         <footer><button type="button" onClick={onCancel}>Batal</button><button type="submit" disabled={busy}>Simpan hasil</button></footer>
       </form>
     </Modal>
@@ -275,12 +275,12 @@ function ReviewForm({ rows, reviews, byTc, onSave, onCancel }: { rows: Row[]; re
           <details><summary>Riwayat</summary><History events={byTc.get(String(one.id)) ?? []} /></details>
         </> : null}
         {notRun ? <p className="full"><small>{one ? 'Test case ini belum dijalankan, jadi belum bisa di-approve.' : `${notRun} test case belum dijalankan, jadi belum bisa di-approve.`}</small></p> : null}
-        <label>Keputusan<select value={d.decision} onChange={(e) => setD({ ...d, decision: e.target.value as Decision })}>
+        <label>Keputusan<Select value={d.decision} onChange={(e) => setD({ ...d, decision: e.target.value as Decision })}>
           <option value="approved">Approve</option><option value="returned">Kembalikan ke vendor</option><option value="rejected">Reject</option>
-        </select></label>
-        {d.decision !== 'approved' ? <label>Alasan *<select required value={d.reason} onChange={(e) => setD({ ...d, reason: e.target.value })}>
+        </Select></label>
+        {d.decision !== 'approved' ? <label>Alasan *<Select required value={d.reason} onChange={(e) => setD({ ...d, reason: e.target.value })}>
           <option value="">Pilih alasan</option>{RETURN_REASONS.map((r) => <option key={r.code} value={r.code}>{r.label}</option>)}
-        </select></label> : null}
+        </Select></label> : null}
         <label className="full">Catatan{d.decision === 'rejected' ? ' *' : ''}<textarea required={d.decision === 'rejected'} value={d.note} onChange={(e) => setD({ ...d, note: e.target.value })} /></label>
         <footer><button type="button" onClick={onCancel}>Batal</button><button type="submit" disabled={busy || (d.decision === 'approved' && notRun > 0)}>Simpan</button></footer>
       </form>

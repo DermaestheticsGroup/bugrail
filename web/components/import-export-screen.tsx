@@ -8,6 +8,7 @@ import type { TcEvent } from '@/lib/domain/review';
 import type { Row } from '@/lib/db-types';
 import { filesSql, scope } from './analytics-screens';
 import { useApp } from './app-provider';
+import { FilterBar, Select } from './controls';
 import { Empty, Loading, confirmSheet, toast } from './ds';
 import { BugIo, TcIo, download } from './file-io';
 import { useCan, useLevels, useMaster } from './hooks';
@@ -52,10 +53,10 @@ export default function ImportExport({ ws }: { ws: string }) {
   const canBug = c.can('bugreport_export') || (c.can('bugreport_create') && c.can('bugreport_import'));
   return (
     <section>
-      <div role="search">
-        <select aria-label="File" value={target} onChange={(e) => setTarget(e.target.value)}><option value="">Semua file (export saja)</option>{files.map((f) => <option key={String(f.id)} value={String(f.id)}>{String(f.name)}</option>)}</select>
+      <FilterBar>
+        <Select aria-label="File" value={target} onChange={(e) => setTarget(e.target.value)}><option value="">Semua file (export saja)</option>{files.map((f) => <option key={String(f.id)} value={String(f.id)}>{String(f.name)}</option>)}</Select>
         {target ? null : <small>Pilih satu file untuk import.</small>}
-      </div>
+      </FilterBar>
       {!canTc && !canBug ? <Empty>Role Anda tidak punya izin import atau export.</Empty> : null}
       <div className="bl-grid-2">
         {canTc ? <div className="bl-card"><h3>Test case</h3><p>{inFile(allTcs).length} test case</p><div className="bl-toolbar"><TcIo fileId={target} fileName={String(file?.name ?? '')} workspaceId={wsId} rows={inFile(allTcs)} events={events} fields={defs.map((d) => String(d.label))} onDone={done} /></div></div> : null}

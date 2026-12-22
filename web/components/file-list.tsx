@@ -5,6 +5,7 @@ import { ALL_WS, hrefFor } from '@/lib/client/nav';
 import { createFile } from '@/lib/client/repo';
 import { countInFile, deleteFileCascade, moveFile, renameFile, setFileShares } from '@/lib/client/files-testcase';
 import { useApp } from './app-provider';
+import { SearchField, Select } from './controls';
 import { Empty, Loading, Modal, StatusBadge, confirmDelete, toast } from './ds';
 import { useCan, useRun } from './hooks';
 import { useLive } from './use-live';
@@ -46,7 +47,7 @@ export function FileList({ ws, area }: { ws: string; area: FileArea }) {
   return (
     <section>
       <div className="bl-toolbar">
-        <input type="search" aria-label="Cari file" placeholder="Cari file…" value={query} onChange={(e) => setQuery(e.target.value)} />
+        <SearchField aria-label="Cari file" placeholder="Cari file…" value={query} onChange={(e) => setQuery(e.target.value)} />
         <span className="push" />
         {canCreate ? (
           <form aria-label="Tambah file" style={{ margin: 0 }} onSubmit={(e) => { e.preventDefault(); const v = name.trim(); if (!v) return; void run(() => createFile(app.ctx!, ws, v), 'File dibuat.').then((ok) => { if (ok) setName(''); }); }}>
@@ -110,9 +111,9 @@ function FileEditor({ fileId, onClose, onDone }: { fileId: string; onClose: () =
         {err ? <p role="alert">{err}</p> : null}
         <label className="full">Nama file<input value={name ?? s(row.name)} onChange={(e) => setName(e.target.value)} required /></label>
         {c.isAdmin ? (
-          <label className="full">Workspace<select aria-label="Workspace file" value={target} onChange={(e) => setHome(e.target.value)}>
+          <label className="full">Workspace<Select aria-label="Workspace file" value={target} onChange={(e) => setHome(e.target.value)}>
             {row.workspace_id ? null : <option value="">Tanpa workspace</option>}{workspaces.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
-          </select>{home && home !== row.workspace_id ? <small className="hint">Semua test case dan bug ikut pindah. Nomor yang sudah dipakai di sana akan diganti.</small> : null}</label>
+          </Select>{home && home !== row.workspace_id ? <small className="hint">Semua test case dan bug ikut pindah. Nomor yang sudah dipakai di sana akan diganti.</small> : null}</label>
         ) : null}
         {canShare ? (
           <fieldset><legend>Bagikan ke</legend>

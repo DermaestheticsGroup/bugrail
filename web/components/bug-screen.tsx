@@ -16,6 +16,7 @@ import { effectiveSelection, paginate, uniqueValues } from '@/lib/client/testcas
 import type { StatusDef } from '@/lib/domain/status';
 import type { Row } from '@/lib/db-types';
 import { useApp } from './app-provider';
+import { Combo, DateField, FilterBar, SearchField, Select, TableScroll, tip } from './controls';
 import { BugIo } from './file-io';
 import { Avatar, Empty, Loading, Modal, Pager, StatusBadge, Tabs, choose, confirmDelete, toast } from './ds';
 import { FileList, FileTabs } from './file-list';
@@ -49,7 +50,7 @@ function useBugCan() {
 export const Due = ({ b }: { b: Row }) => {
   const f = dueFields(b), due = dueAt(f);
   if (!due) return <>-</>;
-  return isOverdue(f) ? <span className="overdue" title="Lewat SLA">⚠ {dueText(due)}</span> : <span style={{ whiteSpace: 'nowrap' }}>{dueText(due)}</span>;
+  return isOverdue(f) ? <span className="overdue" {...tip('Lewat SLA')}>⚠ {dueText(due)}</span> : <span style={{ whiteSpace: 'nowrap' }}>{dueText(due)}</span>;
 };
 const StatusPill = ({ master, code }: { master: StatusDef[]; code: unknown }) => <StatusBadge color={master.find((m) => m.code === code)?.color}>{statusName(master, code) || '-'}</StatusBadge>;
 const LevelPill = ({ levels, kind, value }: { levels: Levels; kind: 'severity' | 'priority'; value: unknown }) => (value ? <StatusBadge color={levelColor(levels[kind], value)}>{levelName(levels[kind], value)}</StatusBadge> : <>-</>);
@@ -116,30 +117,30 @@ function BugFile({ ws, fileId, view }: { ws: string; fileId: string; view: 'tabl
         <BugIo fileId={fileId} fileName={s(file[0]?.name)} workspaceId={s(file[0]?.workspace_id) || null} rows={rows} master={master} levels={levels} onDone={bump} />
         {c.can('bugreport_create') ? <button type="button" className="primary" onClick={() => setForm({ id: null, tcId: null })}>+ Buat Bug</button> : null}
       </div>
-      <div role="search">
-        <input type="search" aria-label="Cari bug" placeholder="Cari ID, judul, module, test case…" value={ui.search} onChange={(e) => set({ search: e.target.value })} />
-        <select aria-label="Filter module" value={ui.module} onChange={(e) => set({ module: e.target.value })}><option value="">Semua module</option>{uniqueValues(all, 'module').map((m) => <option key={m}>{m}</option>)}</select>
-        <select aria-label="Filter severity" value={ui.severity} onChange={(e) => set({ severity: e.target.value })}><option value="">Semua severity</option>{levels.severity.map((l) => <option key={l.code}>{l.name}</option>)}</select>
-        <select aria-label="Filter priority" value={ui.priority} onChange={(e) => set({ priority: e.target.value })}><option value="">Semua priority</option>{levels.priority.map((l) => <option key={l.code}>{l.name}</option>)}</select>
-        <select aria-label="Filter status" value={ui.status} onChange={(e) => set({ status: e.target.value })}><option value="">Semua status</option>{master.map((m) => <option key={m.code} value={m.code}>{m.name}</option>)}</select>
-        <select aria-label="Filter tester" value={ui.tester} onChange={(e) => set({ tester: e.target.value })}><option value="">Semua tester</option>{uniqueValues(all, 'tester').map((m) => <option key={m} value={m}>{userName(m)}</option>)}</select>
-        <input type="date" aria-label="Dilaporkan dari" value={ui.dateFrom} max={ui.dateTo || undefined} onChange={(e) => set({ dateFrom: e.target.value })} />
-        <input type="date" aria-label="Dilaporkan sampai" value={ui.dateTo} min={ui.dateFrom || undefined} onChange={(e) => set({ dateTo: e.target.value })} />
+      <FilterBar>
+        <SearchField aria-label="Cari bug" placeholder="Cari ID, judul, module, test case…" value={ui.search} onChange={(e) => set({ search: e.target.value })} />
+        <Select aria-label="Filter module" value={ui.module} onChange={(e) => set({ module: e.target.value })}><option value="">Semua module</option>{uniqueValues(all, 'module').map((m) => <option key={m}>{m}</option>)}</Select>
+        <Select aria-label="Filter severity" value={ui.severity} onChange={(e) => set({ severity: e.target.value })}><option value="">Semua severity</option>{levels.severity.map((l) => <option key={l.code}>{l.name}</option>)}</Select>
+        <Select aria-label="Filter priority" value={ui.priority} onChange={(e) => set({ priority: e.target.value })}><option value="">Semua priority</option>{levels.priority.map((l) => <option key={l.code}>{l.name}</option>)}</Select>
+        <Select aria-label="Filter status" value={ui.status} onChange={(e) => set({ status: e.target.value })}><option value="">Semua status</option>{master.map((m) => <option key={m.code} value={m.code}>{m.name}</option>)}</Select>
+        <Select aria-label="Filter tester" value={ui.tester} onChange={(e) => set({ tester: e.target.value })}><option value="">Semua tester</option>{uniqueValues(all, 'tester').map((m) => <option key={m} value={m}>{userName(m)}</option>)}</Select>
+        <DateField aria-label="Dilaporkan dari" value={ui.dateFrom} max={ui.dateTo || undefined} onChange={(e) => set({ dateFrom: e.target.value })} />
+        <DateField aria-label="Dilaporkan sampai" value={ui.dateTo} min={ui.dateFrom || undefined} onChange={(e) => set({ dateTo: e.target.value })} />
         <button type="button" onClick={() => setUi(defaultBugUi())}>Reset</button>
-      </div>
+      </FilterBar>
 
       {view === 'table' && eff.length > 0 ? (
         <div data-testid="bulk-bar">
           {eff.length} bug dipilih
           {c.canStatus ? (
-            <select aria-label="Ubah status terpilih" value="" onChange={(e) => { const v = e.target.value; if (v) void move(eff, v, `${eff.length} bug → ${statusName(master, v)}`).then((ok) => { if (ok) setSelected(new Set()); }); }}>
+            <Select menu aria-label="Ubah status terpilih" value="" onChange={(e) => { const v = e.target.value; if (v) void move(eff, v, `${eff.length} bug → ${statusName(master, v)}`).then((ok) => { if (ok) setSelected(new Set()); }); }}>
               <option value="">Ubah status…</option>{targets.map((m) => <option key={m.code} value={m.code}>{m.name}</option>)}
-            </select>
+            </Select>
           ) : null}
           {c.canPriority ? (
-            <select aria-label="Ubah priority terpilih" value="" onChange={(e) => { const v = e.target.value; if (v) void run(async () => { const k = await bulkPriority(app.ctx!, eff, v, levels.priority); toast('success', k ? `Priority ${k} bug diubah menjadi ${v}.` : `Semua bug terpilih sudah ber-priority ${v}.`); setSelected(new Set()); }); }}>
+            <Select menu aria-label="Ubah priority terpilih" value="" onChange={(e) => { const v = e.target.value; if (v) void run(async () => { const k = await bulkPriority(app.ctx!, eff, v, levels.priority); toast('success', k ? `Priority ${k} bug diubah menjadi ${v}.` : `Semua bug terpilih sudah ber-priority ${v}.`); setSelected(new Set()); }); }}>
               <option value="">Ubah priority…</option>{levels.priority.map((l) => <option key={l.code}>{l.name}</option>)}
-            </select>
+            </Select>
           ) : null}
           {c.can('bugreport_delete') ? <button type="button" className="danger" onClick={() => void remove(eff, `${eff.length} bug`)}>Hapus terpilih</button> : null}
           <button type="button" onClick={() => setSelected(new Set())}>Batal pilih</button>
@@ -148,7 +149,7 @@ function BugFile({ ws, fileId, view }: { ws: string; fileId: string; view: 'tabl
 
       {rows.length === 0 ? <Empty testid="bug-empty">{all.length ? 'Data tidak ditemukan. Coba kata kunci atau filter lain.' : 'Belum ada Bug Report di file ini.'}</Empty> : view === 'table' ? (
         <>
-          <div className="bl-scroll"><table data-testid="bug-table">
+          <TableScroll><table data-testid="bug-table">
             <thead><tr>
               <th><input type="checkbox" aria-label="Pilih halaman ini" checked={ids.length > 0 && ids.every((i) => selected.has(i))} onChange={(e) => setSelected((cur) => { const nx = new Set(cur); ids.forEach((i) => (e.target.checked ? nx.add(i) : nx.delete(i))); return nx; })} /></th>
               {sortTh('id', 'ID')}{sortTh('title', 'Bug')}{sortTh('module', 'Module')}{sortTh('status', 'Status')}{sortTh('severity', 'Severity')}{sortTh('priority', 'Priority')}<th>Due date</th><th>Test case</th><th>Tester</th>{sortTh('reportDate', 'Dilaporkan')}<th><span hidden>Aksi</span></th>
@@ -162,7 +163,7 @@ function BugFile({ ws, fileId, view }: { ws: string; fileId: string; view: 'tabl
                     <td style={{ whiteSpace: 'nowrap' }}><Link href={href}>{b.code ? s(b.code) : 'menunggu nomor'}</Link></td>
                     <td className="clip">{s(b.title)}</td><td>{s(b.module) || '-'}</td><td><StatusPill master={master} code={b.status_code} /></td>
                     <td><LevelPill levels={levels} kind="severity" value={b.severity} /></td><td><LevelPill levels={levels} kind="priority" value={b.priority} /></td><td><Due b={b} /></td>
-                    <td>{tcLabel(b.test_case_id) || '-'}</td><td title={s(b.tester)}>{userName(b.tester) || '-'}</td><td style={{ whiteSpace: 'nowrap' }}>{reportDay(b) || '-'}</td>
+                    <td>{tcLabel(b.test_case_id) || '-'}</td><td {...tip(s(b.tester))}>{userName(b.tester) || '-'}</td><td style={{ whiteSpace: 'nowrap' }}>{reportDay(b) || '-'}</td>
                     <td><div className="bl-row-actions">
                       {c.canEdit ? <button type="button" onClick={() => setForm({ id, tcId: null })}>Edit</button> : null}
                       <Link className="btn" href={`${href}?print=1`}>Print</Link>
@@ -172,7 +173,7 @@ function BugFile({ ws, fileId, view }: { ws: string; fileId: string; view: 'tabl
                 );
               })}
             </tbody>
-          </table></div>
+          </table></TableScroll>
           <Pager page={pg.page} pages={pg.pages} info={`Menampilkan ${pg.items.length} dari ${rows.length} bug`} onPage={(page) => set({ page })} />
         </>
       ) : (
@@ -194,9 +195,9 @@ function Board({ ws, fileId, rows, master, levels, tcLabel, canMove, targets, on
   return (
     <>
       {canMove ? null : <p><small>Board hanya bisa dilihat: role Anda tidak punya izin mengubah status lewat Board.</small></p>}
-      <div data-testid="board" style={{ display: 'flex', gap: 12, alignItems: 'flex-start' }}>
+      <div data-testid="board">
         {cols.map((col) => (
-          <div key={col.code} data-status={col.code} data-testid={`col-${col.code}`} style={{ minWidth: 220, borderTop: `3px solid ${col.color ?? '#999'}`, background: over === col.code ? 'var(--rw-soft)' : undefined }}
+          <div key={col.code} data-status={col.code} data-testid={`col-${col.code}`} style={{ borderTop: `3px solid ${col.color ?? '#999'}`, background: over === col.code ? 'var(--rw-soft)' : undefined }}
             onDragOver={canMove ? (e) => { e.preventDefault(); setOver(col.code); } : undefined} onDragLeave={() => setOver(null)}
             onDrop={canMove ? (e) => {
               e.preventDefault(); setOver(null);
@@ -211,9 +212,9 @@ function Board({ ws, fileId, rows, master, levels, tcLabel, canMove, targets, on
                 <div>{s(b.title)}</div>
                 <div className="meta"><LevelPill levels={levels} kind="severity" value={b.severity} />{b.priority ? <LevelPill levels={levels} kind="priority" value={b.priority} /> : null}<span>{userName(b.assignee) || userName(b.tester)}</span>{tcLabel(b.test_case_id) ? <span>{tcLabel(b.test_case_id)}</span> : null}{isOverdue(dueFields(b)) ? <span className="overdue">⚠ Lewat SLA</span> : null}</div>
                 {canMove ? (
-                  <select aria-label={`Pindahkan ${bugCodeOf(b)}`} value="" onChange={(e) => { if (e.target.value) onMove(String(b.id), e.target.value, `${bugCodeOf(b)}: ${statusName(master, b.status_code)} → ${statusName(master, e.target.value)}`); }}>
+                  <Select menu aria-label={`Pindahkan ${bugCodeOf(b)}`} value="" onChange={(e) => { if (e.target.value) onMove(String(b.id), e.target.value, `${bugCodeOf(b)}: ${statusName(master, b.status_code)} → ${statusName(master, e.target.value)}`); }}>
                     <option value="">Pindah ke…</option>{targets.filter((m) => m.code !== b.status_code).map((m) => <option key={m.code} value={m.code}>{m.name}</option>)}
-                  </select>
+                  </Select>
                 ) : null}
               </div>
             ))}
@@ -336,17 +337,18 @@ function BugFormView({ ws, fileId, bugId, tcId, master, levels, existing, onSave
   }
 
   const fail = (k: string) => (errors[k] ? <span role="alert" data-error={k}>{errors[k]}</span> : null);
-  const field = (name: keyof BugForm, label: string, opts: { area?: boolean; req?: boolean; errKey?: string; full?: boolean; list?: string; max?: number } = {}) => (
+  const field = (name: keyof BugForm, label: string, opts: { area?: boolean; req?: boolean; errKey?: string; full?: boolean; options?: string[]; max?: number } = {}) => (
     <label className={opts.area || opts.full ? 'full' : undefined}>{label}{opts.req ? ' *' : ''}{opts.area || String(f[name] ?? '').includes('\n') /* an <input> would drop the line breaks on save */
       ? <textarea aria-label={label} value={String(f[name] ?? '')} disabled={limited} onChange={(e) => set({ [name]: e.target.value } as Partial<BugForm>)} />
-      : <input aria-label={label} list={opts.list} maxLength={opts.max} value={String(f[name] ?? '')} disabled={limited} onChange={(e) => set({ [name]: e.target.value } as Partial<BugForm>)} />}
+      : opts.options ? <Combo aria-label={label} options={opts.options} value={String(f[name] ?? '')} disabled={limited} onChange={(e) => set({ [name]: e.target.value } as Partial<BugForm>)} />
+      : <input aria-label={label} maxLength={opts.max} value={String(f[name] ?? '')} disabled={limited} onChange={(e) => set({ [name]: e.target.value } as Partial<BugForm>)} />}
       {fail(opts.errKey ?? String(name))}</label>
   );
   const select = (name: keyof BugForm, label: string, options: string[], placeholder: string, disabled = limited, onPick?: (v: string) => Partial<BugForm>) => {
     const v = String(f[name] ?? '');
     return (
-      <label>{label}<select aria-label={label.replace(' *', '')} value={v} disabled={disabled} onChange={(e) => set({ [name]: e.target.value, ...onPick?.(e.target.value) } as Partial<BugForm>)}>
-        <option value="">{placeholder}</option>{(v && !options.includes(v) ? [...options, v] : options).map((o) => <option key={o}>{o}</option>)}</select>{fail(String(name))}</label>
+      <label>{label}<Select aria-label={label.replace(' *', '')} value={v} disabled={disabled} onChange={(e) => set({ [name]: e.target.value, ...onPick?.(e.target.value) } as Partial<BugForm>)}>
+        <option value="">{placeholder}</option>{(v && !options.includes(v) ? [...options, v] : options).map((o) => <option key={o}>{o}</option>)}</Select>{fail(String(name))}</label>
     );
   };
 
@@ -359,16 +361,16 @@ function BugFormView({ ws, fileId, bugId, tcId, master, levels, existing, onSave
           <label className="full">Test case terkait<input readOnly disabled value={tc ? `${s(tc.code) || 'belum bernomor'} · ${s(tc.scenario)}` : 'Tidak terkait test case'} /></label>
         ) : (
           <>
-            <label>Cari test case<input type="search" placeholder="ID, module, atau scenario" value={tcQuery} onChange={(e) => setTcQuery(e.target.value)} /></label>
-            <label>Test case terkait<select aria-label="Test case" value={f.test_case_id ?? ''} onChange={(e) => pickTc(e.target.value)}>
+            <label>Cari test case<SearchField placeholder="ID, module, atau scenario" value={tcQuery} onChange={(e) => setTcQuery(e.target.value)} /></label>
+            <label>Test case terkait<Select aria-label="Test case" value={f.test_case_id ?? ''} onChange={(e) => pickTc(e.target.value)}>
               <option value="">Tidak terkait test case</option>
               {tc && !matches.includes(tc) ? <option value={String(tc.id)}>{s(tc.code) || 'belum bernomor'} · {s(tc.scenario).slice(0, 80)}</option> : null}
               {matches.map((t) => <option key={String(t.id)} value={String(t.id)}>{s(t.code) || 'belum bernomor'} · {s(t.scenario).slice(0, 80)}</option>)}
-            </select>{matches.length === TC_LIST_MAX ? <small className="hint">{TC_LIST_MAX} teratas. Ketik untuk mempersempit.</small> : null}</label>
+            </Select>{matches.length === TC_LIST_MAX ? <small className="hint">{TC_LIST_MAX} teratas. Ketik untuk mempersempit.</small> : null}</label>
           </>
         )}
         {tc && ['Failed', 'Blocked'].includes(s(tc.status)) && s(tc.actual_result).trim() && creating ? <div className="full"><button type="button" onClick={() => void analyze()} disabled={!app.sync.online}>{app.sync.online ? 'Analisa dengan AI' : 'Analisa AI perlu koneksi'}</button> {ai ? <small data-testid="ai-status">{ai}</small> : null}</div> : null}
-        {field('module', 'Module', { req: true, list: 'bug-modules' })}<datalist id="bug-modules">{modules.map((m) => <option key={m} value={m} />)}</datalist>
+        {field('module', 'Module', { req: true, options: modules })}
         {field('scenario', 'Scenario')}{field('preconditions', 'Pre-condition', { area: true })}{field('test_data', 'Test Data', { area: true })}
         <h3>Laporan bug</h3>
         {field('title', 'Bug Title', { req: true, full: true, max: BUG_TITLE_MAX })}
@@ -380,13 +382,13 @@ function BugFormView({ ws, fileId, bugId, tcId, master, levels, existing, onSave
         {field('actual_result', 'Actual Result', { area: true, req: true, errKey: 'actualResult' })}
         {field('description', 'Impact / Catatan Tambahan', { area: true })}
         {select('severity', 'Severity *', levels.severity.map((l) => l.name), 'Pilih severity')}
-        <label>Status<select aria-label="Status" value={f.status_code} disabled={creating || (limited && !c.canStatus)} onChange={(e) => set({ status_code: e.target.value })}>
-          {master.map((m) => <option key={m.code} value={m.code} disabled={m.code === 'CLOSED' && !c.canClose && f.status_code !== 'CLOSED'}>{m.name}</option>)}</select>{creating ? <small className="hint">Bug baru selalu mulai dari status ini.</small> : null}</label>
+        <label>Status<Select aria-label="Status" value={f.status_code} disabled={creating || (limited && !c.canStatus)} onChange={(e) => set({ status_code: e.target.value })}>
+          {master.map((m) => <option key={m.code} value={m.code} disabled={m.code === 'CLOSED' && !c.canClose && f.status_code !== 'CLOSED'}>{m.name}</option>)}</Select>{creating ? <small className="hint">Bug baru selalu mulai dari status ini.</small> : null}</label>
         {select('priority', 'Priority', levels.priority.map((l) => l.name), 'Belum ditentukan', !c.canPriority, (v) => ({ due_date: suggestDue(levels.priority, v, reportDate) }))}
-        <label>Due date (WIB)<input type="datetime-local" aria-label="Due date" value={f.due_date} disabled={!c.canPriority || !f.priority} onChange={(e) => set({ due_date: e.target.value })} />
+        <label>Due date (WIB)<DateField time aria-label="Due date" value={f.due_date} disabled={!c.canPriority || !f.priority} onChange={(e) => set({ due_date: e.target.value })} />
           <small className="hint">{!c.canPriority ? 'Priority dan due date diisi oleh PM.' : priorityLevel?.slaHours ? `SLA ${priorityLevel.name}: ${slaLabel(priorityLevel.slaHours)} sejak dilaporkan.` : 'Terisi otomatis dari SLA saat priority dipilih.'}</small></label>
-        <label>Assign ke<select aria-label="Assign ke" value={f.assignee} disabled={limited} onChange={(e) => set({ assignee: e.target.value })}><option value="">Belum di-assign</option>{people.map((p) => <option key={p} value={p}>{userName(p)}</option>)}</select></label>
-        <label>Tester<input readOnly disabled title={f.tester} value={userName(f.tester)} /></label>
+        <label>Assign ke<Select aria-label="Assign ke" value={f.assignee} disabled={limited} onChange={(e) => set({ assignee: e.target.value })}><option value="">Belum di-assign</option>{people.map((p) => <option key={p} value={p}>{userName(p)}</option>)}</Select></label>
+        <label>Tester<input readOnly disabled {...tip(f.tester)} value={userName(f.tester)} /></label>
         {field('attachments', 'Attachment, URL per baris', { area: true, errKey: 'attachments' })}
         <h3>Environment</h3>
         {select('environment', 'Environment', BUG_FORM.ENVIRONMENTS, 'Pilih environment')}
@@ -443,7 +445,7 @@ function BugDetail({ ws, fileId, bugId }: { ws: string; fileId: string; bugId: s
     <section aria-label="Bug detail">
       <div className="bl-toolbar">
         <Link href={hrefFor(ws, `bugs/${encodeURIComponent(fileId)}`)}>← Daftar bug</Link><span className="push" />
-        {c.canStatus ? <select aria-label="Ubah status" value="" onChange={(e) => { if (e.target.value) void setStatus(e.target.value); }}><option value="">Ubah status…</option>{master.filter((m) => m.code !== b.status_code && (m.code !== 'CLOSED' || c.canClose)).map((m) => <option key={m.code} value={m.code}>{m.name}</option>)}</select> : null}
+        {c.canStatus ? <Select menu aria-label="Ubah status" value="" onChange={(e) => { if (e.target.value) void setStatus(e.target.value); }}><option value="">Ubah status…</option>{master.filter((m) => m.code !== b.status_code && (m.code !== 'CLOSED' || c.canClose)).map((m) => <option key={m.code} value={m.code}>{m.name}</option>)}</Select> : null}
         {c.canEdit ? <button type="button" onClick={() => setEditing(true)}>Edit</button> : null}
         <button type="button" onClick={() => window.print()}>Print</button>
       </div>
@@ -463,9 +465,9 @@ function BugDetail({ ws, fileId, bugId }: { ws: string; fileId: string; bugId: s
               {(tab === 'comment' ? feed : [...feed].reverse()).map((e) => (
                 <li key={String(e.id)} data-kind={s(e.kind)}>
                   <Avatar name={userName(e.email)} />
-                  <div><strong title={s(e.email)}>{userName(e.email) || 'Sistem'}</strong> <small>{when(e.at)}</small>
+                  <div><strong {...tip(s(e.email))}>{userName(e.email) || 'Sistem'}</strong> <small>{when(e.at)}</small>
                     {e.kind === 'status' ? <div>Status <StatusPill master={master} code={e.from_status} /> → <StatusPill master={master} code={e.to_status} />{e.note ? <p className="bl-text">{s(e.note)}</p> : null}{e.attachment ? links(e.attachment) : null}</div>
-                      : e.kind === 'assignment' ? <div>{e.assignee ? <>Assign ke <b title={s(e.assignee)}>{userName(e.assignee)}</b></> : 'Assign dilepas'}</div>
+                      : e.kind === 'assignment' ? <div>{e.assignee ? <>Assign ke <b {...tip(s(e.assignee))}>{userName(e.assignee)}</b></> : 'Assign dilepas'}</div>
                         : <p className="bl-text">{s(e.text)}</p>}
                   </div>
                 </li>

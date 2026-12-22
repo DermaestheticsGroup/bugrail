@@ -7,6 +7,7 @@ import { userName } from '@/lib/domain/notifications';
 import { KIND_LABEL, buildQa, plainText, summaryLines, tableData, work, type QaTable } from '@/lib/domain/reportqa';
 import { filesSql, scope } from './analytics-screens';
 import { useApp } from './app-provider';
+import { DateField, FilterBar, Select, TableScroll, tip } from './controls';
 import { Empty, Loading, StatCard, toast } from './ds';
 import { useWsName } from './file-io';
 import { useCan } from './hooks';
@@ -16,11 +17,11 @@ const s = (v: unknown) => (typeof v === 'string' ? v : '');
 
 function Table({ t, testid }: { t: QaTable; testid: string }) {
   return (
-    <div className="bl-scroll"><table data-testid={testid}>
+    <TableScroll><table data-testid={testid}>
       <thead><tr>{t.head.map((h) => <th key={h}>{h}</th>)}</tr></thead>
       <tbody>{t.body.map((r) => <tr key={String(r[0])}>{r.map((c, i) => <td key={i} className={i ? 'num' : ''}>{c}</td>)}</tr>)}</tbody>
       <tfoot><tr>{t.foot.map((c, i) => <th key={i} className={i ? 'num' : ''}>{c}</th>)}</tr></tfoot>
-    </table></div>
+    </table></TableScroll>
   );
 }
 
@@ -67,12 +68,12 @@ export default function ReportQa({ ws }: { ws: string }) {
   return (
     <section>
       <div className="bl-toolbar"><span className="push" /><button type="button" onClick={() => void copy()}>Salin rangkuman</button><button type="button" onClick={() => void excel()}>Export Excel</button><button type="button" onClick={() => window.print()}>Print / simpan PDF</button></div>
-      <div role="search">
-        <select aria-label="Filter file" value={f.fileId} onChange={(e) => set({ fileId: e.target.value })}><option value="">Semua file</option>{files.map((x) => <option key={String(x.id)} value={String(x.id)}>{s(x.name)}</option>)}</select>
-        <select aria-label="Filter user" value={f.user} onChange={(e) => set({ user: e.target.value })}><option value="">Semua user</option>{users.map((u) => <option key={u} value={u}>{userName(u)}</option>)}</select>
-        <input type="date" aria-label="Dari tanggal" value={f.dateFrom} max={f.dateTo || undefined} onChange={(e) => set({ dateFrom: e.target.value })} />
-        <input type="date" aria-label="Sampai tanggal" value={f.dateTo} min={f.dateFrom || undefined} onChange={(e) => set({ dateTo: e.target.value })} />
-      </div>
+      <FilterBar>
+        <Select aria-label="Filter file" value={f.fileId} onChange={(e) => set({ fileId: e.target.value })}><option value="">Semua file</option>{files.map((x) => <option key={String(x.id)} value={String(x.id)}>{s(x.name)}</option>)}</Select>
+        <Select aria-label="Filter user" value={f.user} onChange={(e) => set({ user: e.target.value })}><option value="">Semua user</option>{users.map((u) => <option key={u} value={u}>{userName(u)}</option>)}</Select>
+        <DateField aria-label="Dari tanggal" value={f.dateFrom} max={f.dateTo || undefined} onChange={(e) => set({ dateFrom: e.target.value })} />
+        <DateField aria-label="Sampai tanggal" value={f.dateTo} min={f.dateFrom || undefined} onChange={(e) => set({ dateTo: e.target.value })} />
+      </FilterBar>
       <div className="bl-card"><h2>Rangkuman {who}</h2><p><small>{label}</small></p><ul data-testid="qa-lines">{summaryLines(r).map((l) => <li key={l}>{l}</li>)}</ul></div>
       <div className="bl-grid">
         <StatCard testid="q-total" label="Total aktivitas" value={work(t)} />
@@ -84,8 +85,8 @@ export default function ReportQa({ ws }: { ws: string }) {
       {!f.user && r.users.length > 1 ? <><h2>Per QA</h2><Table t={users2} testid="qa-users" /></> : null}
       {r.modules.length ? <><h2>Per module</h2><Table t={modules} testid="qa-modules" /></> : null}
       {rows.length ? <details><summary>Rincian aktivitas ({rows.length})</summary>
-        <div className="bl-scroll"><table data-testid="qa-rows"><thead><tr><th>Waktu</th><th>User</th><th>Jenis</th><th>Module</th><th>Detail</th></tr></thead>
-          <tbody>{rows.map((x, i) => <tr key={i}><td style={{ whiteSpace: 'nowrap' }}>{at(x.at)}</td><td>{userName(x.user)}</td><td>{KIND_LABEL[x.kind]}</td><td>{x.module}</td><td className="clip" title={x.label}>{x.label}</td></tr>)}</tbody></table></div>
+        <TableScroll><table data-testid="qa-rows"><thead><tr><th>Waktu</th><th>User</th><th>Jenis</th><th>Module</th><th>Detail</th></tr></thead>
+          <tbody>{rows.map((x, i) => <tr key={i}><td style={{ whiteSpace: 'nowrap' }}>{at(x.at)}</td><td>{userName(x.user)}</td><td>{KIND_LABEL[x.kind]}</td><td>{x.module}</td><td className="clip" {...tip(x.label)}>{x.label}</td></tr>)}</tbody></table></TableScroll>
       </details> : null}
       <p><small>Sumber: Activity Log{app.sync.online ? '' : ' (data terakhir di perangkat ini)'}. Test case yang di-run atau diedit berkali-kali dihitung sekali.{f.fileId ? ' Dengan filter file, aksi bulk dan import tidak ikut terhitung.' : ''}</small></p>
     </section>

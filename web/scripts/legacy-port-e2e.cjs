@@ -11,6 +11,8 @@ const step = async (name, fn) => { try { const d = await fn(); console.log('PASS
 const until = async (what, fn, ms = 20000) => { const t = Date.now(); for (;;) { let v; try { v = await fn(); } catch { /* retry */ } if (v) return v; if (Date.now() - t > ms) throw new Error(`timeout: ${what}`); await new Promise((r) => setTimeout(r, 200)); } };
 // Next keeps visited screens mounted but hidden: every locator must mean the visible one.
 const V = (p, sel) => p.locator(`${sel}:visible`);
+// BugRail's own dropdown: press it, then the option.
+const pick = async (p, at, value) => { await at.click(); await V(p, `[role=listbox] [data-option="${value}"]`).click(); };
 const synced = (p) => until('synced', async () => /tersinkron/.test(await V(p, '[data-testid=pending]').first().textContent()), 60000);
 
 async function device(name, errors) {
@@ -52,7 +54,7 @@ async function device(name, errors) {
   await step('create a test case; the server gives it a code', async () => {
     await V(p, 'button:has-text("+ Test Case")').click();
     const f = V(p, 'form[aria-label="Test case form"]');
-    await f.locator('input[list=tc-modules]').fill('Login');
+    await f.locator('[aria-label=Module]').fill('Login');
     await f.locator('label:has-text("Scenario") input').fill(`${tag} skenario`);
     await f.locator('label:has-text("Test Step") textarea').fill('buka halaman login\ntekan tombol masuk');
     await f.locator('label:has-text("Test Data") textarea').fill('email: a@b.c\nsandi: salah');
@@ -63,7 +65,7 @@ async function device(name, errors) {
   await step('Failed needs evidence; the run is saved', async () => {
     await tcRow().locator('button:has-text("Run")').click();
     const f = V(p, 'form[aria-label="Run test case"]');
-    await f.locator('select').first().selectOption('Failed');
+    await pick(p, f.locator('.bc-trigger').first(), 'Failed');
     await f.locator('textarea').first().fill('server menjawab 500');
     await f.locator('button[type=submit]').click();
     if (!(await f.count())) throw new Error('saved without evidence');
@@ -77,9 +79,9 @@ async function device(name, errors) {
     const data = await bugForm().locator('[aria-label="Test Data"]').inputValue();
     if (data !== 'email: a@b.c\nsandi: salah') throw new Error(`test data ${JSON.stringify(data)}`);
     await bugForm().locator('[aria-label="Bug Title"]').fill(`${tag} bug satu`);
-    await bugForm().locator('[aria-label=Severity]').selectOption('High');
-    await bugForm().locator('[aria-label=Priority]').selectOption('High');
-    const due = await bugForm().locator('[aria-label="Due date"]').inputValue();
+    await pick(p, bugForm().locator('[data-control=Severity]'), 'High');
+    await pick(p, bugForm().locator('[data-control=Priority]'), 'High');
+    const due = await bugForm().locator('[data-control="Due date"]').getAttribute('data-value');
     if (!due) throw new Error('no due date suggested');
     if (!(await bugForm().locator('[aria-label="Attachment, URL per baris"]').inputValue())) await bugForm().locator('[aria-label="Attachment, URL per baris"]').fill('https://bukti.test/1');
     await bugForm().locator('button[type=submit]').click();
@@ -90,7 +92,7 @@ async function device(name, errors) {
   await step('Closed is refused without evidence, then passes the linked test case', async () => {
     await V(p, `[data-testid=bug-table] tr:has-text("${tag} bug satu") a`).first().click();
     await V(p, '[data-testid=bug-title]').waitFor();
-    await V(p, '[aria-label="Ubah status"]').selectOption('CLOSED');
+    await pick(p, V(p, '[data-control="Ubah status"]'), 'CLOSED');
     await saveStatus('sudah dicek');
     if (!(await V(p, 'form[aria-label="Status change"]').count())) throw new Error('closed without evidence');
     await saveStatus('sudah dicek', 'https://bukti.test/fix');
@@ -118,7 +120,7 @@ async function device(name, errors) {
     const set = (l, v) => bugForm().locator(`[aria-label="${l}"]`).fill(v);
     await set('Module', 'Login'); await set('Bug Title', `${tag} bug offline`); await set('Steps to Reproduce', 'matikan jaringan lalu simpan'); await set('Expected Result', 'tersimpan di perangkat'); await set('Actual Result', 'belum bernomor');
     await set('Attachment, URL per baris', 'https://bukti.test/2');
-    await bugForm().locator('[aria-label=Severity]').selectOption('Low');
+    await pick(p, bugForm().locator('[data-control=Severity]'), 'Low');
     await bugForm().locator('button[type=submit]').click();
     await bugForm().waitFor({ state: 'detached' });
     const row = V(p, `[data-testid=bug-table] tr:has-text("${tag} bug offline")`);

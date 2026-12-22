@@ -1,10 +1,11 @@
 'use client';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { Fragment, useEffect } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import { ALL_WS, allowedWorkspaces, hrefFor, navBySlug, navFor } from '@/lib/client/nav';
 import { CLOCK_LIMIT_MS } from '@/lib/client/sync-engine';
 import { useApp } from './app-provider';
+import { MenuIcon, Select, tip } from './controls';
 import NavIcon from './nav-icon';
 import { Avatar, Loading, Overlays } from './ds';
 import { userName } from '@/lib/domain/notifications';
@@ -21,8 +22,8 @@ function Badge() {
   // The pending count shows offline too: that is when it matters most.
   const label = sync.pending > 0 ? `${sync.pending} belum terkirim` : sync.syncing ? 'menyinkronkan' : 'tersinkron';
   return (
-    <p data-testid="sync-badge" title={`Sinkron terakhir: ${last}`}>
-      <span data-testid="conn">{sync.online ? 'online' : 'offline'}</span> · <span data-testid="pending">{label}</span> · {last}
+    <p data-testid="sync-badge" {...tip(`Sinkron terakhir: ${last}`)}>
+      <span data-testid="conn">{sync.online ? 'online' : 'offline'}</span><span className="br-sep"> · </span><span data-testid="pending">{label}</span><span className="br-last"> · {last}</span>
       {sync.error ? <span role="alert"> · {sync.error}</span> : null}
     </p>
   );
@@ -35,6 +36,13 @@ export default function Shell({ ws, slug, children }: { ws: string; slug: string
   const path = usePathname();
 
   useEffect(() => { if (app.phase === 'anon') router.replace('/login'); }, [app.phase, router]);
+  // Below 1024px the sidebar is a drawer. It closes when a link has been followed.
+  const [menu, setMenu] = useState(false);
+  const menuBtn = useRef<HTMLButtonElement>(null), side = useRef<HTMLElement>(null);
+  const [at, setAt] = useState(path);
+  if (at !== path) { setAt(path); setMenu(false); }
+  const closeMenu = () => { setMenu(false); menuBtn.current?.focus(); };
+  useEffect(() => { if (menu) side.current?.querySelector<HTMLElement>('[aria-current=page], nav a')?.focus({ preventScroll: true }); }, [menu]);
   // Keep the session-expired state visible but never discard local data: the same user's next login pushes the outbox.
   useEffect(() => { if (app.sync.auth === 'expired') router.replace('/login?expired=1'); }, [app.sync.auth, router]);
 
@@ -59,13 +67,14 @@ export default function Shell({ ws, slug, children }: { ws: string; slug: string
   return (
     <div className={app.sync.online ? 'br-app' : 'br-app br-offline'}>
       <div className="br-window">
-        <aside className="br-side">
+        {menu ? <div className="br-scrim" onClick={closeMenu} /> : null}
+        <aside ref={side} id="br-side" className="br-side" data-open={menu || undefined} onKeyDown={(e) => { if (menu && e.key === 'Escape') closeMenu(); }}>
           <header>
             <span className="br-brand"><span className="br-mark">B</span>BugRail</span>
             {choices.length > 1 ? (
-              <select aria-label="Workspace" value={ws} onChange={(e) => router.push(hrefFor(e.target.value, slug))}>
+              <Select aria-label="Workspace" value={ws} onChange={(e) => router.push(hrefFor(e.target.value, slug))}>
                 {choices.map((id) => <option key={id} value={id}>{nameOf(id)}</option>)}
-              </select>
+              </Select>
             ) : <span className="br-ws">{nameOf(ws)}</span>}
           </header>
           <nav aria-label="Main">
@@ -80,14 +89,15 @@ export default function Shell({ ws, slug, children }: { ws: string; slug: string
             <Link href="/rewind"><NavIcon slug="rewind" />Rewind</Link>
           </nav>
           <div className="br-foot">
-            <div className="br-me"><Avatar name={userName(me.email)} /><span title={me.email}>{userName(me.email)}</span></div>
+            <div className="br-me"><Avatar name={userName(me.email)} /><span {...tip(me.email)}>{userName(me.email)}</span></div>
             <div className="br-foot-row">
               <button type="button" onClick={() => void app.logout()}>Keluar</button>
             </div>
           </div>
         </aside>
-        <div className="br-panel">
+        <div className="br-panel" inert={menu}>
           <div className="br-head">
+            <button ref={menuBtn} type="button" className="br-menu" aria-label="Menu" aria-expanded={menu} aria-controls="br-side" onClick={() => setMenu(true)}><MenuIcon /></button>
             <div className="br-title">
               <h1>{current?.title ?? slug}</h1>
               <p>{current?.sub}</p>

@@ -2,13 +2,14 @@
 /* DermaestheticsDS components as this app uses them: same class names and markup as the package (styles/ds.css), plus the few
    data pieces the design system has no component for (stat card, donut, stacked bar). Layout classes are in styles/screens.css. */
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { Bubbles, tip } from './controls';
 
 export type Tone = 'amber' | 'neutral' | 'peach' | 'indigo' | 'indigoBordered' | 'green' | 'danger';
 
 // AppStatusBadge. `color` is for statuses whose colour is master data: the pill is tinted with it instead of a fixed tone.
 export function StatusBadge({ tone = 'neutral', color, children, title }: { tone?: Tone; color?: string | null; children: React.ReactNode; title?: string }) {
   return (
-    <span className={`ds-status-badge ${color ? 'bl-badge-tint' : `ds-status-badge--${tone}`}`} style={color ? ({ '--tint': color } as React.CSSProperties) : undefined} title={title}>
+    <span className={`ds-status-badge ${color ? 'bl-badge-tint' : `ds-status-badge--${tone}`}`} style={color ? ({ '--tint': color } as React.CSSProperties) : undefined} {...tip(title)}>
       <span className="ds-status-badge__label">{children}</span>
     </span>
   );
@@ -79,6 +80,14 @@ export const confirmDelete = (what: string, detail = 'Tindakan ini tidak bisa di
 export function Overlays() {
   const s = useSyncExternalStore(subscribe, () => state, () => state);
   const a = s.ask;
+  // Toasts sit in the top layer. Showing them again puts them above a dialog that opened later.
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const b = box.current;
+    if (!b) return;
+    if (b.matches(':popover-open')) b.hidePopover();
+    if (s.toasts.length) b.showPopover();
+  }, [s.toasts]);
   return (
     <>
       {a ? (
@@ -95,7 +104,8 @@ export function Overlays() {
           </div>
         </Modal>
       ) : null}
-      <div className="bl-toasts" aria-live="polite">
+      <Bubbles />
+      <div ref={box} popover="manual" className="bl-toasts" aria-live="polite">
         {s.toasts.map((t) => (
           <div key={t.id} role={t.tone === 'error' ? 'alert' : 'status'} className={`ds-toast ds-toast--${t.tone}`} data-testid={`toast-${t.tone}`}>
             <div className="ds-toast__text"><p className="ds-toast__title">{t.title}</p><p className="ds-toast__message">{t.message}</p></div>
@@ -148,7 +158,7 @@ export function StackBars({ rows, legend, testid }: { rows: { label: string; par
         const total = r.parts.reduce((s, p) => s + p.value, 0) || 1;
         const text = r.parts.map((p) => `${p.label} ${p.value}`).join(', ');
         return (
-          <div className="bl-bar-row" key={r.label} title={`${r.label}: ${text}`}>
+          <div className="bl-bar-row" key={r.label} {...tip(`${r.label}: ${text}`)}>
             <span className="bl-bar-label">{r.label}</span>
             <span className="bl-bar" role="img" aria-label={`${r.label}: ${text}`}>{r.parts.map((p) => (p.value ? <span key={p.label} style={{ width: `${(p.value / total) * 100}%`, background: p.color }} /> : null))}</span>
             <span className="bl-bar-n">{r.parts.map((p) => p.value).join(' / ')}</span>

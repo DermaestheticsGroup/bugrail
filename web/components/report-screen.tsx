@@ -11,6 +11,7 @@ import { ReportCalc } from '@/lib/domain/report';
 import { coverageGaps, key as scopeKey, parseAreas, type ScopeItem } from '@/lib/domain/scope';
 import { TC_COLORS, scope, useDomain } from './analytics-screens';
 import { useApp } from './app-provider';
+import { FilterBar, Select, TableScroll, tip } from './controls';
 import { Empty, Info, Loading, StatCard, StatusBadge, Tabs, TcStatus, confirmDelete, toast, type Tone } from './ds';
 import { useCan, useRun } from './hooks';
 import { useLive } from './use-live';
@@ -37,17 +38,17 @@ export default function Report({ ws }: { ws: string }) {
   const label = `${dom.files.find((x) => x.id === fileId)?.name ?? 'Semua putaran testing'}, ${module || 'semua module'}`;
   return (
     <section>
-      <div role="search">
-        <select aria-label="Filter putaran" value={fileId} onChange={(e) => setFileId(e.target.value)}>
+      <FilterBar>
+        <Select aria-label="Filter putaran" value={fileId} onChange={(e) => setFileId(e.target.value)}>
           <option value="">Semua putaran ({opts.allRoundsCount})</option>
           {opts.rounds.map((x) => <option key={x.id} value={x.id} disabled={x.disabled}>{x.name} ({x.count}){x.why ? `, ${x.why}` : ''}</option>)}
-        </select>
-        <select aria-label="Filter module" value={module} onChange={(e) => setModule(e.target.value)}>
+        </Select>
+        <Select aria-label="Filter module" value={module} onChange={(e) => setModule(e.target.value)}>
           <option value="">Semua module ({opts.allModulesCount})</option>
           {opts.modules.map((x) => <option key={x.name} value={x.name} disabled={x.disabled}>{x.name} ({x.count}){x.why ? `, ${x.why}` : ''}</option>)}
-        </select>
+        </Select>
         {fileId || module ? <button type="button" onClick={() => { setFileId(''); setModule(''); }}>Reset</button> : null}
-      </div>
+      </FilterBar>
       <Tabs label="Jenis report" value={tab} onChange={setTab} tabs={[{ value: 'golive', label: 'Go-Live (PM/BA)' }, { value: 'qa', label: 'QA' }]} />
       {tab === 'qa' ? <QaView ws={ws} tcs={tcs} bugs={bugs} /> : (
         <GoLive ws={ws} label={label} tcs={tcs} bugs={bugs} expected={expected} priorities={dom.levels.priority}
@@ -101,7 +102,7 @@ function GoLive({ ws, label, tcs, bugs, expected, priorities, scopeEditor }: { w
           {fix.rest.length ? <details><summary>+ {fix.rest.length} lainnya</summary><ul>{fix.rest.map((x: string) => <li key={x}>{x}</li>)}</ul></details> : null}</div>
       ) : null}
       <div className="bl-section-head"><h2>Per module</h2><Info>Klik nama module untuk melihat test case di dalamnya.</Info></div>
-      <div className="bl-scroll"><table data-testid="module-table">
+      <TableScroll><table data-testid="module-table">
         <thead><tr><th>Module</th><th>Vonis</th><th>Pass rate</th><th>Passed</th><th>Blocked</th><th>Belum jalan</th><th>Critical</th><th>High</th></tr></thead>
         <tbody>{g.modules.flatMap((m: Rec) => {
           const open = openModule === m.module;
@@ -113,13 +114,13 @@ function GoLive({ ws, label, tcs, bugs, expected, priorities, scopeEditor }: { w
             open ? <tr key={`${m.module}-tcs`}><td colSpan={8}><ModuleTcs ws={ws} tcs={tcs.filter((t) => ReportCalc.moduleOf(t) === m.module)} /></td></tr> : null,
           ];
         })}</tbody>
-      </table></div>
+      </table></TableScroll>
       <div className="bl-section-head"><h2>Kecepatan perbaikan</h2><Info>Bug tepat waktu bila Closed sebelum due date. SLA per priority diatur di Severity &amp; Priority.</Info></div>
       <p data-testid="speed">{s.verdict === 'NA' ? 'Belum ada bug Closed yang terukur.' : `${s.onTimePct}% tepat waktu (${s.onTime} dari ${s.measured} bug)`}{s.unmeasured ? `, ${s.unmeasured} tidak terukur` : ''}</p>
-      <div className="bl-scroll"><table data-testid="speed-table">
+      <TableScroll><table data-testid="speed-table">
         <thead><tr><th>Priority</th><th>SLA</th><th>Closed</th><th>Tepat waktu</th><th>Rata-rata</th></tr></thead>
         <tbody>{Object.entries(s.byPriority).map(([name, x]) => <tr key={name}><td>{name}</td><td>{x.slaHours ? slaLabel(x.slaHours) : '-'}</td><td className="num">{x.count}</td><td className="num">{x.count ? `${Math.round((x.onTime / x.count) * 100)}%` : '-'}</td><td className="num">{x.count ? formatDuration(x.avgHours) : '-'}</td></tr>)}</tbody>
-      </table></div>
+      </table></TableScroll>
       {s.overdueOpen.length ? <details open={s.overdueOpen.length <= 5}><summary>{s.overdueOpen.length} bug terbuka lewat SLA</summary><ul>{s.overdueOpen.map((o) => <li key={o.bug.id}><BugLink ws={ws} b={o.bug} /> {o.bug.title}, {o.bug.priority || 'tanpa priority'}, terbuka {formatDuration(o.ageHours)}</li>)}</ul></details> : null}
       <div className="bl-section-head"><h2>Bug yang dibuka kembali</h2></div>
       <p data-testid="reopen-total">{r.rows.length} bug, total {r.totalReopens} kali {r.rows.length ? <button type="button" onClick={() => void exportReopen()}>Export Excel</button> : null}</p>
@@ -136,8 +137,8 @@ function ModuleTcs({ ws, tcs }: { ws: string; tcs: Rec[] }) {
   const ran = (t: Rec) => (t.status === 'Open' ? 'Belum dijalankan' : t.executionDate ? `${String(t.executionDate).slice(0, 10)}${t.executedBy ? ` oleh ${userName(t.executedBy)}` : ''}` : 'Tidak tercatat');
   return (
     <>
-      <table><thead><tr><th>ID</th><th>Scenario</th><th>Status</th><th>Terakhir dijalankan</th></tr></thead>
-        <tbody>{(all ? list : list.slice(0, 25)).map((t) => <tr key={t.id}><td style={{ whiteSpace: 'nowrap' }}><Link href={`${hrefFor(ws, `testcases/${encodeURIComponent(t.fileId)}`)}?tc=${encodeURIComponent(t.id)}`}>{t.code || 'menunggu nomor'}</Link></td><td>{t.scenario}</td><td><TcStatus status={t.status} /></td><td>{ran(t)}</td></tr>)}</tbody></table>
+      <TableScroll><table><thead><tr><th>ID</th><th>Scenario</th><th>Status</th><th>Terakhir dijalankan</th></tr></thead>
+        <tbody>{(all ? list : list.slice(0, 25)).map((t) => <tr key={t.id}><td style={{ whiteSpace: 'nowrap' }}><Link href={`${hrefFor(ws, `testcases/${encodeURIComponent(t.fileId)}`)}?tc=${encodeURIComponent(t.id)}`}>{t.code || 'menunggu nomor'}</Link></td><td>{t.scenario}</td><td><TcStatus status={t.status} /></td><td>{ran(t)}</td></tr>)}</tbody></table></TableScroll>
       {!all && list.length > 25 ? <button type="button" onClick={() => setAll(true)}>Tampilkan {list.length - 25} lainnya</button> : null}
     </>
   );
@@ -157,19 +158,19 @@ function QaView({ ws, tcs, bugs }: { ws: string; tcs: Rec[]; bugs: Rec[] }) {
         <StatCard testid="qa-notrun" label="Belum pernah dijalankan" value={q.notRun} sub={`${q.staleRun} lainnya lebih dari ${ReportCalc.STALE_DAYS} hari lalu`} />
       </div>
       <div className="bl-section-head"><h2>Antrian retest</h2><Info>Bug yang sudah diperbaiki developer dan menunggu dicek QA, yang paling lama di atas.</Info></div>
-      {q.retest.length ? <div className="bl-scroll"><table data-testid="qa-queue"><thead><tr><th>Bug</th><th>Judul</th><th>Module</th><th>Tester</th><th>Menunggu</th></tr></thead>
-        <tbody>{q.retest.map((x) => <tr key={x.bug.id}><td style={{ whiteSpace: 'nowrap' }}><BugLink ws={ws} b={x.bug} /></td><td>{x.bug.title}</td><td>{x.bug.module || '-'}</td><td>{userName(x.bug.tester) || '-'}</td><td className={x.ageDays > ReportCalc.RETEST_LATE_DAYS ? 'overdue' : ''}>{age(x.ageDays)}</td></tr>)}</tbody></table></div> : <Empty>Tidak ada bug yang menunggu retest.</Empty>}
+      {q.retest.length ? <TableScroll><table data-testid="qa-queue"><thead><tr><th>Bug</th><th>Judul</th><th>Module</th><th>Tester</th><th>Menunggu</th></tr></thead>
+        <tbody>{q.retest.map((x) => <tr key={x.bug.id}><td style={{ whiteSpace: 'nowrap' }}><BugLink ws={ws} b={x.bug} /></td><td>{x.bug.title}</td><td>{x.bug.module || '-'}</td><td>{userName(x.bug.tester) || '-'}</td><td className={x.ageDays > ReportCalc.RETEST_LATE_DAYS ? 'overdue' : ''}>{age(x.ageDays)}</td></tr>)}</tbody></table></TableScroll> : <Empty>Tidak ada bug yang menunggu retest.</Empty>}
       <div className="bl-section-head"><h2>Tren eksekusi 14 hari</h2></div>
       <div className="bl-card">
         <p className="bl-legend">{([['Passed', TC_COLORS.Passed], ['Failed', TC_COLORS.Failed], ['Lainnya', TC_COLORS.Open]] as const).map(([l, c]) => <span key={l}><i style={{ background: c }} />{l}</span>)}</p>
         <div className="bl-days" data-testid="qa-trend">{q.trend.map((d) => {
           const n = d.passed + d.failed + d.other, h = (x: number) => ({ height: `${(x / max) * 100}px` });
-          return <div key={d.day} title={`${d.day}: ${d.passed} Passed, ${d.failed} Failed, ${d.other} lainnya, ${d.newBugs} bug baru`}>{n || ''}<span style={{ ...h(d.other), background: TC_COLORS.Open }} /><span style={{ ...h(d.failed), background: TC_COLORS.Failed }} /><span style={{ ...h(d.passed), background: TC_COLORS.Passed }} />{d.day.slice(8)}/{d.day.slice(5, 7)}</div>;
+          return <div key={d.day} {...tip(`${d.day}: ${d.passed} Passed, ${d.failed} Failed, ${d.other} lainnya, ${d.newBugs} bug baru`)}>{n || ''}<span style={{ ...h(d.other), background: TC_COLORS.Open }} /><span style={{ ...h(d.failed), background: TC_COLORS.Failed }} /><span style={{ ...h(d.passed), background: TC_COLORS.Passed }} />{d.day.slice(8)}/{d.day.slice(5, 7)}</div>;
         })}</div>
       </div>
       <div className="bl-section-head"><h2>Perlu dijalankan per module</h2><Info>Test case yang belum pernah dijalankan atau terakhir dijalankan lebih dari {ReportCalc.STALE_DAYS} hari lalu.</Info></div>
-      {q.stale.length ? <div className="bl-scroll"><table data-testid="qa-stale"><thead><tr><th>Module</th><th>Total</th><th>Belum dijalankan</th><th>Sudah lama</th><th>Terakhir dijalankan</th></tr></thead>
-        <tbody>{q.stale.map((m) => <tr key={m.module}><td>{m.module}</td><td className="num">{m.total}</td><td className="num">{m.notRun}</td><td className="num">{m.stale}</td><td>{m.lastRun.slice(0, 10) || '-'}</td></tr>)}</tbody></table></div> : <Empty>Semua test case sudah dijalankan dalam {ReportCalc.STALE_DAYS} hari terakhir.</Empty>}
+      {q.stale.length ? <TableScroll><table data-testid="qa-stale"><thead><tr><th>Module</th><th>Total</th><th>Belum dijalankan</th><th>Sudah lama</th><th>Terakhir dijalankan</th></tr></thead>
+        <tbody>{q.stale.map((m) => <tr key={m.module}><td>{m.module}</td><td className="num">{m.total}</td><td className="num">{m.notRun}</td><td className="num">{m.stale}</td><td>{m.lastRun.slice(0, 10) || '-'}</td></tr>)}</tbody></table></TableScroll> : <Empty>Semua test case sudah dijalankan dalam {ReportCalc.STALE_DAYS} hari terakhir.</Empty>}
     </>
   );
 }
