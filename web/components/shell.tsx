@@ -54,7 +54,12 @@ export default function Shell({ ws, slug, children }: { ws: string; slug: string
   }, []);
 
   if (app.phase === 'booting') return <div data-testid="booting"><Loading message="Membuka data…" /></div>;
-  if (app.phase === 'error') return <p role="alert">Database di browser ini tidak bisa dibuka: {app.error}</p>;
+  if (app.phase === 'error') return (
+    <div role="alert" className="bl-empty">
+      <p>Database di browser ini tidak bisa dibuka: {app.error}</p>
+      <button type="button" className="ds-button ds-button--filled" onClick={() => window.location.reload()}>Coba lagi</button>
+    </div>
+  );
   if (app.phase !== 'ready' || !app.config) return null;
 
   const { me, workspaces, rolePermissions } = app.config;

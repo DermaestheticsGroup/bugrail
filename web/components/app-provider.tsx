@@ -3,7 +3,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { createClock } from '@/lib/hlc';
 import type { Db } from '@/lib/db-types';
 import type { ClientConfig } from '@/lib/server/config';
-import { clearSnapshot, fetchConfig, loadConfig, loadSnapshot, planBoot, previousUser, rememberUser, saveConfig, saveSnapshot, switchUser } from '@/lib/client/boot';
+import { clearReloads, clearSnapshot, fetchConfig, loadConfig, loadSnapshot, nextReloadDelay, planBoot, previousUser, rememberUser, saveConfig, saveSnapshot, switchUser } from '@/lib/client/boot';
 import { closeLocalDb, hasLocalData, openLocalDb, outboxSize, requestPersistence, wipeLocalDb } from '@/lib/client/db';
 import { SyncEngine, type SyncState } from '@/lib/client/sync-engine';
 import { cookieTransport } from '@/lib/client/transport';
@@ -82,6 +82,14 @@ export default function AppProvider({ children }: { children: React.ReactNode })
     let cancelled = false;
     let es: EventSource | null = null;
     const cleanups: (() => void)[] = [];
+    // A failed start reloads the page a bounded number of times, then shows the error with a retry button.
+    const fail = (e: unknown) => {
+      if (cancelled) return;
+      const delay = nextReloadDelay();
+      if (delay === null) { setError((e as Error).message); setPhase('error'); return; }
+      const t = setTimeout(() => window.location.reload(), delay);
+      cleanups.push(() => clearTimeout(t));
+    };
 
     (async () => {
       const snapshot = loadSnapshot();
@@ -90,7 +98,7 @@ export default function AppProvider({ children }: { children: React.ReactNode })
       let plan = planBoot(snapshot, false, online);
       let db0: Db | null = null;
       if (snapshot) {
-        try { db0 = await openLocalDb(snapshot.id); plan = planBoot(snapshot, await hasLocalData(db0), online); } catch (e) { setError((e as Error).message); setPhase('error'); return; }
+        try { db0 = await openLocalDb(snapshot.id); plan = planBoot(snapshot, await hasLocalData(db0), online); } catch (e) { fail(e); return; }
       }
       if (cancelled) return;
       if (plan === 'login') { setPhase('anon'); return; }
@@ -137,6 +145,7 @@ export default function AppProvider({ children }: { children: React.ReactNode })
       const stopAll = () => { cleanups.splice(0).forEach((c) => c()); };
       teardownRef.current = stopAll;
       setPhase('ready'); // only now: every cleanup above is registered, so nothing can run against a session that cannot be torn down
+      clearReloads();
       void requestPersistence();
       engine.start();
 
@@ -152,7 +161,7 @@ export default function AppProvider({ children }: { children: React.ReactNode })
           } else { saveConfig(r.config); saveSnapshot(r.config.me); setConfig(r.config); }
         } else if (r.kind === 'unauthorized') { stopAll(); setPhase('anon'); }
       }
-    })().catch((e) => { setError((e as Error).message); setPhase('error'); });
+    })().catch(fail);
 
     return () => { cancelled = true; cleanups.forEach((c) => c()); es?.close(); };
   }, [bump]);
