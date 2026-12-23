@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { ALL_WS, NAV, allowedWorkspaces, hrefFor, navFor } from '../lib/client/nav';
-import { dbName, fetchConfig, planBoot } from '../lib/client/boot';
+import { RELOAD_DELAYS_MS, clearReloads, dbName, fetchConfig, nextReloadDelay, planBoot } from '../lib/client/boot';
 
 const snap = { id: 'u', email: 'u@x.test', role: 'qa_internal', workspaceIds: ['ws-a'] };
 const res = (status: number, body?: unknown) => (async () => new Response(body === undefined ? null : JSON.stringify(body), { status })) as unknown as typeof fetch;
@@ -58,5 +58,22 @@ describe('nav', () => {
   });
   test('database files are per user', () => {
     expect(dbName('usr-1')).not.toBe(dbName('usr-2'));
+  });
+});
+
+describe('nextReloadDelay', () => {
+  const memory = () => { const m = new Map<string, string>(); return { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => { m.set(k, v); }, removeItem: (k: string) => { m.delete(k); } }; };
+  test('reloads a bounded number of times, and starts over after a good start', () => {
+    const s = memory();
+    expect(RELOAD_DELAYS_MS.map(() => nextReloadDelay(s))).toEqual(RELOAD_DELAYS_MS);
+    expect(nextReloadDelay(s)).toBeNull();
+    expect(nextReloadDelay(s)).toBeNull();
+    clearReloads(s);
+    expect(nextReloadDelay(s)).toBe(RELOAD_DELAYS_MS[0]);
+  });
+  test('never reloads when the count cannot be stored', () => {
+    expect(nextReloadDelay(null)).toBeNull();
+    expect(nextReloadDelay({ ...memory(), setItem: () => { throw new Error('quota'); } })).toBeNull();
+    expect(nextReloadDelay({ ...memory(), setItem: () => {} })).toBeNull();
   });
 });

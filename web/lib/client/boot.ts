@@ -28,6 +28,26 @@ export async function fetchConfig(f: typeof fetch = fetch): Promise<MeResult> {
   }
 }
 
+// The database engine loads in a module's top-level await, so a failed load stays failed until the page is loaded again.
+// The count lives in sessionStorage (one tab) and is capped; when it cannot be stored we never reload, or the page would loop.
+const RELOAD_KEY = 'bugrail.bootReloads';
+export const RELOAD_DELAYS_MS = [1000, 3000];
+type KV = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
+const tabStore = (): KV | null => { try { return globalThis.sessionStorage ?? null; } catch { return null; } };
+
+// Delay before the next automatic reload, or null when the user has to decide.
+export function nextReloadDelay(s: KV | null = tabStore()): number | null {
+  try {
+    if (!s) return null;
+    const n = Number(s.getItem(RELOAD_KEY) ?? 0);
+    const delay = RELOAD_DELAYS_MS[n];
+    if (delay === undefined) return null;
+    s.setItem(RELOAD_KEY, String(n + 1));
+    return s.getItem(RELOAD_KEY) === String(n + 1) ? delay : null;
+  } catch { return null; }
+}
+export function clearReloads(s: KV | null = tabStore()): void { try { s?.removeItem(RELOAD_KEY); } catch { /* nothing stored */ } }
+
 export type BootPlan = 'render-then-verify' | 'login' | 'wait-for-server';
 // With a snapshot we render now and verify in the background; without one we need the server (online) or the login page.
 export function planBoot(snapshot: Snapshot | null, hasLocalData: boolean, online: boolean): BootPlan {
